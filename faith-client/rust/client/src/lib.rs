@@ -656,6 +656,18 @@ mod ownership_tests {
         };
         let client = Client::new(config()).unwrap();
         let original = client.identity().unwrap();
+        let mut credential = [0; sys::FAITH_MLS_CREDENTIAL_IDENTITY_SIZE as usize];
+        status(unsafe {
+            sys::faith_mls_credential_identity(
+                client.raw.as_ptr(),
+                credential.as_mut_ptr(),
+                credential.len(),
+            )
+        })
+        .unwrap();
+        assert_eq!(&credential[..16], &original.0.0);
+        assert_eq!(&credential[16..], &original.1.0);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         assert!(client.next_event().unwrap().is_none());
         assert!(client.ack_events(0).is_err());
         drop(client);

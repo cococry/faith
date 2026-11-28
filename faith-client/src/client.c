@@ -2449,7 +2449,7 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
   return client;
 
 fail_reconnect_cond:
-  pthread_cond_destroy(&client->reconnect_cond);
+  pthread_mutex_destroy(&client->reconnect_lock);
 
 fail_event_fd:
   close(client->event_fd);

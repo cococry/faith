@@ -1,20 +1,14 @@
 #pragma once
 
-#include "faith-proto/codec/auth.h"
-#include <openssl/evp.h>
+#include <faith-client/client.h>
 
-typedef struct {
-  struct {
-    EVP_PKEY *pair;
-    uint8_t   pub[FAITH_ED25519_PUBLIC_KEY_SIZE];
-    uint8_t   prv[FAITH_ED25519_PRIVATE_KEY_SIZE];
-  } signing_key;
+/* MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 (RFC 9420). */
+#define FAITH_MLS_CIPHER_SUITE 0x0001
+#define FAITH_MLS_CREDENTIAL_IDENTITY_SIZE                                     \
+  (FAITH_AUTH_ID_SIZE + FAITH_DEVICE_ID_SIZE)
 
-  faith_auth_id_t   auth_id;
-  faith_device_id_t device_id;
-} faith_mls_client_t;
-
-faith_mls_client_t *faith_mls_client_create(const faith_auth_id_t   *auth_id,
-                                            const faith_device_id_t *device_id);
-
-void faith_mls_client_destroy(faith_mls_client_t *mls_client);
+/* Encodes the BasicCredential identity bytes as auth_id || device_id.
+ * out_size must be exactly FAITH_MLS_CREDENTIAL_IDENTITY_SIZE. */
+faith_status_code_t faith_mls_credential_identity(faith_client_t *client,
+                                                  uint8_t        *out,
+                                                  size_t          out_size);

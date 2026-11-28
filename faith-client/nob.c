@@ -101,10 +101,12 @@ bool command_loc(const char *file, int line, const char *arg,
 
 static const char *faith_client_sources[] = {
     "src/client.c",
+    "src/mls.c",
 };
 
 static const char *faith_client_objects[] = {
     OBJECT_FOLDER "client.o",
+    OBJECT_FOLDER "mls.o",
 };
 
 static bool compile_source_async(Procs *procs, const char *source,

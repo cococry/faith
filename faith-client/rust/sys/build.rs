@@ -35,6 +35,7 @@ fn main() {
         .include(proto.join("include/faith-proto"))
         .include(root.join("third_party"))
         .file(client.join("src/client.c"))
+        .file(client.join("src/mls.c"))
         .flag_if_supported("-std=gnu11")
         .flag_if_supported("-Wno-unused-function");
     for dir in [proto.join("src/codec"), proto.join("src/core")] {
@@ -56,6 +57,7 @@ fn main() {
         .clang_arg(format!("-I{}", proto.join("include").display()))
         .clang_arg(format!("-I{}", root.join("third_party").display()))
         .allowlist_function("faith_client_.*")
+        .allowlist_function("faith_mls_.*")
         .allowlist_function("faith_(event_name|group_.*|random_bytes)")
         .allowlist_type("faith_.*")
         .allowlist_var("FAITH_.*")
