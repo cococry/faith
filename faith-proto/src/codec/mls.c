@@ -47,6 +47,42 @@ cleanup:
 }
 
 faith_status_code_t
+faith_mls_handshake_encode(uint8_t *out, size_t cap, faith_body_size_t *out_size,
+                           const faith_mls_handshake_t *handshake) {
+  if (!out || !out_size || !handshake || !handshake->message ||
+      !handshake->message_size ||
+      handshake->message_size > FAITH_MLS_HANDSHAKE_MESSAGE_MAX_SIZE)
+    return FAITH_ERR_INVALID;
+
+  const faith_body_size_t size =
+      FAITH_CONVERSATION_ID_SIZE + handshake->message_size;
+
+  if (cap < size)
+    return FAITH_ERR_OVERFLOW;
+
+  memcpy(out, handshake->conversation_id.bytes, FAITH_CONVERSATION_ID_SIZE);
+  memcpy(out + FAITH_CONVERSATION_ID_SIZE, handshake->message,
+         handshake->message_size);
+  *out_size = size;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t
+faith_mls_handshake_decode(const uint8_t *data, faith_body_size_t size,
+                           faith_mls_handshake_t *out) {
+  if (!data || !out || size <= FAITH_CONVERSATION_ID_SIZE ||
+      size > FAITH_COMMAND_PAYLOAD_SIZE_MAX)
+    return FAITH_ERR_INVALID;
+
+  memcpy(out->conversation_id.bytes, data, FAITH_CONVERSATION_ID_SIZE);
+  out->message = data + FAITH_CONVERSATION_ID_SIZE;
+  out->message_size = size - FAITH_CONVERSATION_ID_SIZE;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t
 faith_mls_keypackage_encode(uint8_t *out, size_t cap, size_t *out_size,
                             const faith_mls_keypackage_t *kp) {
   if (!out_size)

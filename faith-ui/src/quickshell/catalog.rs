@@ -50,28 +50,6 @@ pub struct Entry {
 
 impl Entry {
     fn new(id: &str, label: &str, kind: Kind, command: Action) -> Self {
-        let setting = match &command {
-            Action::Theme(_) => Some((SettingsItem::Appearance, "settings-theme-dropdown")),
-            Action::Rounded(_) => Some((SettingsItem::Misc, "settings-rounded-corners")),
-            Action::Animations(_) => Some((SettingsItem::Misc, "settings-animations")),
-            Action::LayoutMorphing(_) => Some((SettingsItem::Misc, "settings-layout-morphing")),
-            Action::SmoothScrolling(_) => Some((SettingsItem::Misc, "settings-smooth-scrolling")),
-            Action::ZoomStep(_) => Some((SettingsItem::Misc, "settings-zoom-step")),
-            Action::DefaultZoom(_) => Some((SettingsItem::Misc, "settings-default-zoom")),
-            Action::MessageTime24h(_) => {
-                Some((SettingsItem::Conversations, "settings-message-time-24h"))
-            }
-            _ => None,
-        };
-        let command = if let Some((section, control)) = setting {
-            Action::FocusSetting {
-                action: Box::new(command),
-                section,
-                control,
-            }
-        } else {
-            command
-        };
         Self {
             id: id.into(),
             label: label.into(),

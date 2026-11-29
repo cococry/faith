@@ -23,7 +23,9 @@
   X(FAITH_EVENT_GROUP_PACKET, 1) \
   X(FAITH_EVENT_CONVERSATION_REQUEST, 2) \
   X(FAITH_EVENT_CONVERSATION_RESPONSE, 3) \
-  X(FAITH_EVENT_CONVERSATION_USERNAMES, 4)
+  X(FAITH_EVENT_CONVERSATION_USERNAMES, 4) \
+  X(FAITH_EVENT_MLS_PROPOSAL, 5) \
+  X(FAITH_EVENT_MLS_COMMIT, 6)
 
 /* A forced invitation appends the force flag (1) and the requesting owner's
  * username to the legacy request event. The username has no terminator. */
