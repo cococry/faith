@@ -147,6 +147,62 @@
                      _FH_RETURN_DEFER(FAITH_ERR_INVALID),                      \
                      _FH_RETURN_DEFER(FAITH_ERR_BAD_FRAME))
 
+#define FAITH_DECODE_VIEW_RETURN(payload, capacity, offset, length, view)      \
+  do {                                                                         \
+    const size_t _fh_view_capacity = (capacity);                               \
+    const size_t _fh_view_offset = (offset);                                   \
+    const size_t _fh_view_length = (length);                                   \
+                                                                               \
+    if (!(payload))                                                            \
+      return FAITH_ERR_INVALID;                                                \
+                                                                               \
+    if (_fh_view_offset > _fh_view_capacity ||                                 \
+        _fh_view_length > _fh_view_capacity - _fh_view_offset)                 \
+      return FAITH_ERR_BAD_FRAME;                                              \
+                                                                               \
+    (view) = (payload) + _fh_view_offset;                                      \
+    (offset) += _fh_view_length;                                               \
+  } while (0)
+
+#define FAITH_DECODE_MLS_VECTOR_RETURN(payload, capacity, offset, view, length)\
+  do {                                                                         \
+    uint8_t _fh_vector_first;                                                  \
+    FAITH_DECODE_RETURN(payload, capacity, offset, &_fh_vector_first, 1);      \
+    size_t _fh_vector_length = _fh_vector_first;                               \
+                                                                               \
+    switch (_fh_vector_first >> 6) {                                           \
+    case 0:                                                                    \
+      break;                                                                   \
+                                                                               \
+    case 1:                                                                    \
+      (offset)--;                                                              \
+      FAITH_DECODE_U16_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      _fh_vector_length &= 0x3fff;                                             \
+                                                                               \
+      if (_fh_vector_length < 64)                                              \
+        return FAITH_ERR_INVALID;                                              \
+                                                                               \
+      break;                                                                   \
+                                                                               \
+    case 2:                                                                    \
+      (offset)--;                                                              \
+      FAITH_DECODE_U32_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      _fh_vector_length &= 0x3fffffff;                                         \
+                                                                               \
+      if (_fh_vector_length < 16384)                                           \
+        return FAITH_ERR_INVALID;                                              \
+                                                                               \
+      break;                                                                   \
+                                                                               \
+    default:                                                                   \
+      return FAITH_ERR_INVALID;                                                \
+    }                                                                          \
+                                                                               \
+    FAITH_DECODE_VIEW_RETURN(payload, capacity, offset, _fh_vector_length,     \
+                             view);                                            \
+    (length) = _fh_vector_length;                                              \
+  } while (0)
+
 #define _FAITH_DECODE_INT_BE_IMPL(payload, payload_size, offset, out, type,    \
                                   read_fn, invalid_failure, bad_frame_failure) \
   do {                                                                         \

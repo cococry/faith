@@ -39,6 +39,7 @@ pub struct Request {
     pub requester: Id,
     pub required: bool,
     pub username: String,
+    mls: bool,
 }
 
 #[derive(Clone)]
@@ -250,6 +251,7 @@ impl Session {
                         responding: None,
                         responding_requester: None,
                         responding_accept: false,
+                        responding_mls: false,
                         automatic_attempts: HashSet::new(),
                         claim_path: claim.map(|_| thread_profile.clone()),
                         auth_error: None,
@@ -373,6 +375,7 @@ struct Worker {
     responding: Option<Id>,
     responding_requester: Option<Id>,
     responding_accept: bool,
+    responding_mls: bool,
     automatic_attempts: HashSet<Id>,
     auth_error: Option<String>,
     claim_completed: bool,
@@ -457,11 +460,12 @@ impl Worker {
                 remaining += 1;
 
                 if !self.sent_invites.contains(target) {
-                    self.client.request_conversation_with_disclosure(
+                    self.client.request_conversation_with_options(
                         packet.conversation,
                         *target,
                         batch.policy.required,
                         batch.policy.disclose,
+                        true,
                     )?;
                     self.sent_invites.insert(*target);
                 }
@@ -664,6 +668,18 @@ impl Worker {
         self.responding = Some(request.conversation);
         self.responding_requester = Some(request.requester);
         self.responding_accept = accept;
+        self.responding_mls = accept && request.mls;
+        Ok(())
+    }
+
+    fn offer_mls_keypackage(&self, conversation: Id) -> anyhow::Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        let reference = self
+            .client
+            .create_mls_keypackage(now.saturating_sub(60), now + 7 * 24 * 60 * 60)?;
+        self.client.offer_mls_keypackage(conversation, &reference)?;
         Ok(())
     }
 
@@ -803,6 +819,7 @@ impl Worker {
                         self.responding = None;
                         self.responding_requester = None;
                         self.responding_accept = false;
+                        self.responding_mls = false;
 
                         if self.auth_error.is_none() {
                             self.status = "Disconnected; awaiting reconnect".into();
@@ -838,6 +855,7 @@ impl Worker {
 
                     EventKind::CommandResult if event.value0 == RESPONSE_COMMAND => {
                         if let Some(conversation) = self.responding.take() {
+                            let offer_mls = std::mem::take(&mut self.responding_mls);
                             if event.value1 == COMMAND_ACCEPTED {
                                 if self.responding_accept
                                     && let Some(requester) = self.responding_requester.take()
@@ -847,6 +865,15 @@ impl Worker {
                                         requester,
                                         self.auth,
                                     )?;
+                                    if offer_mls
+                                        && let Err(error) = self.offer_mls_keypackage(conversation)
+                                    {
+                                        tracing::info!(
+                                            %conversation, %error,
+                                            "MLS KeyPackage could not be offered"
+                                        );
+                                    }
+
                                     if self.selected.is_none() {
                                         self.selected = Some(conversation);
                                         self.store.select(conversation)?;
@@ -862,6 +889,21 @@ impl Worker {
                                 self.notice(event.message);
                             }
                         }
+                    }
+
+                    EventKind::MlsReceived(kind) => {
+                        tracing::info!(
+                            ?kind, conversation = %event.ids[0], sequence = event.value0,
+                            proposal = ?event.mls_proposal_kind(), stub = ?event.mls_application_stub(),
+                            "MLS event received and stored"
+                        );
+                    }
+
+                    EventKind::CommandResult if let Some((kind, accepted)) = event.mls_result() => {
+                        tracing::info!(
+                            ?kind, accepted, result = %event.message,
+                            "MLS command completed"
+                        );
                     }
 
                     EventKind::GroupReceived => {

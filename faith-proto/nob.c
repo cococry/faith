@@ -37,6 +37,8 @@ static const char *faith_proto_sources[] = {
     "src/codec/group.c",   "src/codec/envelopes.c", "src/codec/events.c",
     "src/codec/helpers.c", "src/codec/msg.c",       "src/codec/signatures.c",
 
+    "src/codec/mls.c",
+
     "src/core/core.c",     "src/core/crypto.c",
 };
 
@@ -46,6 +48,8 @@ static const char *faith_proto_objects[] = {
     OBJECT_FOLDER "codec_envelopes.o",  OBJECT_FOLDER "codec_events.o",
     OBJECT_FOLDER "codec_helpers.o",    OBJECT_FOLDER "codec_msg.o",
     OBJECT_FOLDER "codec_signatures.o",
+
+    OBJECT_FOLDER "codec_mls.o",
 
     OBJECT_FOLDER "core_core.o",        OBJECT_FOLDER "core_crypto.o",
 };

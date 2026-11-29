@@ -1,5 +1,8 @@
 use super::{Chat, InvitationPolicy, Message, Metadata, Request};
-use faith_client::{EventStore, GroupKind, GroupPacket, Id, StoredEvent};
+use faith_client::{
+    EventStore, GroupKind, GroupPacket, Id, MLS_REQUEST_FLAG, MlsMessageKind, StoredEvent,
+    USERNAME_REQUIRED_FLAG,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -321,7 +324,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS cursors(device BLOB PRIMARY KEY,seq INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id BLOB PRIMARY KEY,packet BLOB NOT NULL,targets BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS incoming_requests(conversation BLOB PRIMARY KEY, requester BLOB NOT NULL, required INTEGER NOT NULL, username TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS incoming_requests(conversation BLOB PRIMARY KEY, requester BLOB NOT NULL, required INTEGER NOT NULL, username TEXT NOT NULL, mls INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS mls_events(device BLOB NOT NULL, seq INTEGER NOT NULL, kind INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(device,seq));
             CREATE TABLE IF NOT EXISTS accepted_invites(conversation BLOB PRIMARY KEY, requester BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS local_creations(conversation BLOB PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS invitation_batches(conversation BLOB PRIMARY KEY, required INTEGER NOT NULL, disclose INTEGER NOT NULL DEFAULT 0);
@@ -350,6 +354,18 @@ impl Store {
                  INSERT INTO conversation_reads SELECT conversation, MAX(rowid) FROM messages GROUP BY conversation;",
             )?;
             tx.commit()?;
+        }
+
+        let has_mls_request_flag: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('incoming_requests') WHERE name='mls')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_mls_request_flag {
+            db.execute(
+                "ALTER TABLE incoming_requests ADD COLUMN mls INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
 
         let has_disclosure = db.query_row(
@@ -550,7 +566,7 @@ impl Store {
     pub fn requests(&self) -> anyhow::Result<Vec<Request>> {
         let db = self.db()?;
         let mut stmt = db.prepare_cached(
-            "SELECT r.conversation,r.requester,r.required,COALESCE(u.username,r.username)
+            "SELECT r.conversation,r.requester,r.required,COALESCE(u.username,r.username),r.mls
              FROM incoming_requests r LEFT JOIN disclosed_usernames u
              ON u.conversation=r.conversation AND u.member=r.requester ORDER BY r.rowid",
         )?;
@@ -561,6 +577,7 @@ impl Store {
                     requester: id(row.get(1)?)?,
                     required: row.get(2)?,
                     username: row.get(3)?,
+                    mls: row.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -887,15 +904,18 @@ impl Store {
             let conversation = &event.data[..16];
             match event.kind {
                 super::REQUEST_EVENT => {
-                    let required = event.data.len() > 32;
+                    let flags = event.data.get(32).copied().unwrap_or_default();
+                    let required = flags & USERNAME_REQUIRED_FLAG != 0;
+                    let mls = flags & MLS_REQUEST_FLAG != 0;
                     let username = if required {
                         std::str::from_utf8(&event.data[33..])?
                     } else {
                         ""
                     };
                     tx.execute(
-                        "INSERT OR IGNORE INTO incoming_requests VALUES(?,?,?,?)",
-                        params![conversation, &event.data[16..32], required, username],
+                        "INSERT OR IGNORE INTO incoming_requests(conversation,requester,required,username,mls)
+                         VALUES(?,?,?,?,?)",
+                        params![conversation, &event.data[16..32], required, username, mls],
                     )?;
                     if !username.is_empty() {
                         tx.execute(
@@ -958,6 +978,16 @@ impl Store {
                     }
                 }
             }
+        } else if MlsMessageKind::from_wire_event(event.kind).is_some() {
+            tx.execute(
+                "INSERT INTO mls_events(device,seq,kind,data) VALUES(?,?,?,?)",
+                params![
+                    event.device.0.as_slice(),
+                    event.sequence,
+                    event.kind,
+                    event.data
+                ],
+            )?;
         }
 
         tx.execute("INSERT INTO cursors(device,seq) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET seq=excluded.seq",params![event.device.0.as_slice(),event.sequence])?;
@@ -976,8 +1006,13 @@ fn members_targets(bytes: Vec<u8>) -> anyhow::Result<Vec<Id>> {
 
 impl EventStore for Store {
     fn store(&self, event: StoredEvent<'_>) -> faith_client::Result<()> {
+        let (event_type, sequence) = (event.kind, event.sequence);
         self.apply(event).map_err(|error| {
-            tracing::error!("Durable event storage failed: {error}");
+            if let Some(kind) = MlsMessageKind::from_wire_event(event_type) {
+                tracing::info!(?kind, sequence, %error, "MLS event storage failed");
+            } else {
+                tracing::error!("Durable event storage failed: {error}");
+            }
             faith_client::Error::Native(6)
         })
     }

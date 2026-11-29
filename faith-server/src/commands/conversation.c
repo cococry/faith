@@ -14,6 +14,7 @@ typedef struct {
   bool                    accepted;
   bool                    force;
   bool                    disclose;
+  bool                    mls;
   uint64_t                client_id;
   faith_auth_id_t         owner;
   faith_auth_id_t         recipient;
@@ -55,6 +56,30 @@ static faith_status_code_t _record_request(faith_db_t *db,
                                           conversation_job_t *job, bool *notify) {
   _FH_CHECK_RETURN(conv_claim(db, job->conversation.bytes, &job->owner,
                              &job->force, job->force || job->disclose));
+
+  if (job->mls) {
+    const char *values[] = {(const char *)job->conversation.bytes,
+                            (const char *)job->owner.bytes,
+                            (const char *)job->device.bytes};
+    const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE,
+                           FAITH_DEVICE_ID_SIZE};
+    const int formats[] = {1, 1, 1};
+    PGresult *res = PQexecParams(
+        db->conn, "UPDATE conversations SET mls_creator_device = $3 "
+        "WHERE conversation_id = $1 AND owner_id = $2 AND "
+        "(mls_creator_device = $3 OR (mls_creator_device IS NULL AND NOT EXISTS "
+        "(SELECT 1 FROM conversation_requests WHERE conversation_id = $1))) "
+        "RETURNING conversation_id", 3, NULL, values, lengths, formats, 0);
+    faith_status_code_t rc = FAITH_ERR_IO;
+
+    if (res && PQresultStatus(res) == PGRES_TUPLES_OK)
+      rc = PQntuples(res) == 1 ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
+
+    PQclear(res);
+
+    if (rc != FAITH_OK)
+      return rc;
+  }
 
   const char *values[] = {(const char *)job->conversation.bytes,
                           (const char *)job->recipient.bytes};
@@ -128,6 +153,8 @@ static faith_status_code_t _record_response(faith_db_t *db,
   res = PQexecParams(
       db->conn,
       "UPDATE conversation_requests r SET accepted = $4, "
+      "mls_accepting_device = CASE WHEN $4 AND EXISTS (SELECT 1 FROM conversations "
+      "WHERE conversation_id = $1 AND mls_creator_device IS NOT NULL) THEN $3 END, "
       "disclosed_username = CASE WHEN $4 AND ($5::boolean OR $6::boolean) "
       "THEN u.username END FROM users u "
       "WHERE r.conversation_id = $1 AND r.recipient_id = $2 AND u.auth_id = $2 "
@@ -291,6 +318,8 @@ static faith_status_code_t _run(faith_db_t *db, void *data) {
       size = FAITH_CONVERSATION_POLICY_REQUEST_SIZE + strlen(job->username);
       memcpy(job->payload + FAITH_CONVERSATION_POLICY_REQUEST_SIZE, job->username,
              size - FAITH_CONVERSATION_POLICY_REQUEST_SIZE);
+    } else if (request && job->mls) {
+      size = FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
     }
 
     rc = _queue_event(db, job, target,
@@ -382,6 +411,8 @@ static faith_status_code_t _submit(server_state_t *s, client_conn_t *cl,
 
   if (request && cmd->payload_size == FAITH_CONVERSATION_POLICY_REQUEST_SIZE) {
     uint8_t flags = cmd->payload[FAITH_CONVERSATION_REQUEST_SIZE];
+    job->mls = (flags & FAITH_CONVERSATION_REQUEST_MLS) != 0;
+    flags &= ~FAITH_CONVERSATION_REQUEST_MLS;
     job->force = flags == FAITH_CONVERSATION_REQUEST_FORCE;
     job->disclose = flags == FAITH_CONVERSATION_REQUEST_DISCLOSE;
   }
@@ -395,7 +426,9 @@ static faith_status_code_t _submit(server_state_t *s, client_conn_t *cl,
   memcpy(job->payload, job->conversation.bytes, FAITH_CONVERSATION_ID_SIZE);
   memcpy(job->payload + FAITH_CONVERSATION_ID_SIZE, cl->ident.auth_id.bytes,
          FAITH_AUTH_ID_SIZE);
-  job->payload[FAITH_CONVERSATION_REQUEST_SIZE] = request ? job->force : job->accepted;
+  job->payload[FAITH_CONVERSATION_REQUEST_SIZE] = request
+      ? job->force | (job->mls ? FAITH_CONVERSATION_REQUEST_MLS : 0)
+      : job->accepted;
 
   db_async_job_t task = {
       .run = _run, .complete = _complete, .destroy = _destroy, .data = job};
@@ -451,7 +484,8 @@ conv_handle_conversation_request(server_state_t *s, client_conn_t *cl,
                                  const faith_envl_cts_command_t *cmd) {
   if (cmd->payload_size != FAITH_CONVERSATION_REQUEST_SIZE &&
       (cmd->payload_size != FAITH_CONVERSATION_POLICY_REQUEST_SIZE ||
-       cmd->payload[FAITH_CONVERSATION_REQUEST_SIZE] > FAITH_CONVERSATION_REQUEST_DISCLOSE))
+       (cmd->payload[FAITH_CONVERSATION_REQUEST_SIZE] &
+        ~FAITH_CONVERSATION_REQUEST_MLS) > FAITH_CONVERSATION_REQUEST_DISCLOSE))
     return FAITH_ERR_INVALID;
 
   faith_auth_id_t recipient;

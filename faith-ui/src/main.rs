@@ -166,11 +166,6 @@ enum Action {
         section: SettingsItem,
         control: Option<&'static str>,
     },
-    FocusSetting {
-        action: Box<Action>,
-        section: SettingsItem,
-        control: &'static str,
-    },
     ResetZoom,
     #[cfg(debug_assertions)]
     ToggleFrameStats,
@@ -996,25 +991,6 @@ impl App {
         ui: &mut Framework,
         clipboard: &mut Vec<ui::framework::ClipboardAction>,
     ) -> anyhow::Result<()> {
-        if let Action::FocusSetting {
-            action,
-            section,
-            control,
-        } = action
-        {
-            self.act(*action, cli, platform, ui, clipboard)?;
-            return self.act(
-                Action::OpenSettings {
-                    section,
-                    control: Some(control),
-                },
-                cli,
-                platform,
-                ui,
-                clipboard,
-            );
-        }
-
         let action = if matches!(action, Action::SaveContactDraft) {
             let id = match (self.contact_mode, self.page) {
                 (contacts_ui::Mode::Add, Page::Contacts(None)) => {
@@ -1085,7 +1061,7 @@ impl App {
                 | Action::SettingsItem(_)
         );
         match action {
-            Action::FocusSetting { .. } | Action::SaveContactDraft => unreachable!(),
+            Action::SaveContactDraft => unreachable!(),
             Action::None
             | Action::OpenMenu
             | Action::OpenRowMenu(..)

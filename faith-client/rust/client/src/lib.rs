@@ -15,7 +15,49 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod mls_wire;
+pub use mls_wire::{MlsApplication, MlsApplicationStub, MlsProposalKind, MlsStub, MlsStubChange};
+
 pub const GROUP_PACKET_EVENT: u32 = sys::FAITH_EVENT_GROUP_PACKET;
+
+pub const MLS_REQUEST_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_MLS as u8;
+pub const USERNAME_REQUIRED_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_FORCE as u8;
+pub const MLS_KEYPACKAGE_REF_SIZE: usize = sys::FAITH_MLS_KEYPACKAGE_REF_SIZE as usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MlsMessageKind {
+    KeyPackage,
+    Proposal,
+    Commit,
+    Welcome,
+    Application,
+    GroupInfo,
+}
+
+impl MlsMessageKind {
+    pub fn from_wire_event(kind: u32) -> Option<Self> {
+        match kind {
+            sys::FAITH_EVENT_MLS_KEYPACKAGE => Some(Self::KeyPackage),
+            sys::FAITH_EVENT_MLS_PROPOSAL => Some(Self::Proposal),
+            sys::FAITH_EVENT_MLS_COMMIT => Some(Self::Commit),
+            sys::FAITH_EVENT_MLS_WELCOME => Some(Self::Welcome),
+            sys::FAITH_EVENT_MLS_APPLICATION => Some(Self::Application),
+            sys::FAITH_EVENT_MLS_GROUP_INFO => Some(Self::GroupInfo),
+            _ => None,
+        }
+    }
+
+    fn command(self) -> u32 {
+        match self {
+            Self::KeyPackage => sys::FAITH_COMMAND_MLS_KEYPACKAGE,
+            Self::Proposal => sys::FAITH_COMMAND_MLS_PROPOSAL,
+            Self::Commit => sys::FAITH_COMMAND_MLS_COMMIT,
+            Self::Welcome => sys::FAITH_COMMAND_MLS_WELCOME,
+            Self::Application => sys::FAITH_COMMAND_MLS_APPLICATION,
+            Self::GroupInfo => sys::FAITH_COMMAND_MLS_GROUP_INFO,
+        }
+    }
+}
 
 pub const MAX_MEMBERS: usize = sys::FAITH_GROUP_MAX_MEMBERS as usize;
 pub const MAX_TEXT: usize = sys::FAITH_GROUP_MAX_TEXT as usize;
@@ -279,6 +321,7 @@ pub enum EventKind {
     ConversationRequest,
     ConversationResponse,
     ConversationUsernames,
+    MlsReceived(MlsMessageKind),
     Unknown(u32),
 }
 
@@ -296,7 +339,8 @@ impl Event {
     /// Returns the disclosure requirement for a conversation request.
     /// For a forced request, the inviter's username is in `message`.
     pub fn conversation_requires_username(&self) -> Option<bool> {
-        (self.kind == EventKind::ConversationRequest).then_some(self.value1 == 1)
+        (self.kind == EventKind::ConversationRequest)
+            .then_some(self.value1 & u64::from(USERNAME_REQUIRED_FLAG) != 0)
     }
 
     /// Returns the disclosed auth IDs and names in a conversation event.
@@ -320,6 +364,27 @@ impl Event {
 
     pub fn conversation_response(&self) -> Option<bool> {
         (self.kind == EventKind::ConversationResponse).then_some(self.value1 == 1)
+    }
+
+    pub fn mls_result(&self) -> Option<(MlsMessageKind, bool)> {
+        if self.kind != EventKind::CommandResult {
+            return None;
+        }
+
+        let kind = [
+            MlsMessageKind::KeyPackage,
+            MlsMessageKind::Proposal,
+            MlsMessageKind::Commit,
+            MlsMessageKind::Welcome,
+            MlsMessageKind::Application,
+            MlsMessageKind::GroupInfo,
+        ]
+        .into_iter()
+        .find(|kind| u64::from(kind.command()) == self.value0)?;
+        Some((
+            kind,
+            self.value1 == u64::from(sys::FAITH_COMMAND_RESULT_ACCEPTED),
+        ))
     }
 
     pub fn group_result(&self) -> Option<bool> {
@@ -447,19 +512,81 @@ impl Client {
         force_username_disclosure: bool,
         disclose_username: bool,
     ) -> Result<()> {
+        self.request_conversation_with_options(
+            conversation,
+            recipient,
+            force_username_disclosure,
+            disclose_username,
+            false,
+        )
+    }
+
+    pub fn request_conversation_with_options(
+        &self,
+        conversation: Id,
+        recipient: Id,
+        force_username_disclosure: bool,
+        disclose_username: bool,
+        mls: bool,
+    ) -> Result<()> {
         let conversation = sys::faith_conversation_id_t {
             bytes: conversation.0,
         };
         let recipient = sys::faith_auth_id_t { bytes: recipient.0 };
         status(unsafe {
-            sys::faith_client_request_conversation_with_disclosure(
+            sys::faith_client_request_conversation_with_options(
                 self.raw.as_ptr(),
                 &conversation,
                 &recipient,
                 force_username_disclosure,
                 disclose_username,
+                mls,
             )
         })
+    }
+
+    pub fn create_mls_keypackage(
+        &self,
+        not_before: u64,
+        not_after: u64,
+    ) -> Result<[u8; MLS_KEYPACKAGE_REF_SIZE]> {
+        let mut reference = [0; MLS_KEYPACKAGE_REF_SIZE];
+        status(unsafe {
+            sys::faith_mls_keypackage_create(
+                self.raw.as_ptr(),
+                not_before,
+                not_after,
+                reference.as_mut_ptr(),
+            )
+        })?;
+        Ok(reference)
+    }
+
+    pub fn offer_mls_keypackage(
+        &self,
+        conversation: Id,
+        reference: &[u8; MLS_KEYPACKAGE_REF_SIZE],
+    ) -> Result<()> {
+        let conversation = sys::faith_conversation_id_t {
+            bytes: conversation.0,
+        };
+        status(unsafe {
+            sys::faith_mls_keypackage_offer(self.raw.as_ptr(), &conversation, reference.as_ptr())
+        })
+    }
+
+    pub fn send_mls(&self, kind: MlsMessageKind, conversation: Id, message: &[u8]) -> Result<()> {
+        let wrapper = sys::faith_mls_message_wrapper_t {
+            conversation_id: sys::faith_conversation_id_t {
+                bytes: conversation.0,
+            },
+            message: message.as_ptr(),
+            message_size: message
+                .len()
+                .try_into()
+                .map_err(|_| Error::Invalid("MLS message too large"))?,
+        };
+        status(unsafe { sys::faith_mls_send(self.raw.as_ptr(), kind.command(), &wrapper) })
     }
 
     pub fn respond_conversation(
@@ -572,6 +699,8 @@ impl Client {
             sys::FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED => EventKind::ConversationRequest,
             sys::FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED => EventKind::ConversationResponse,
             sys::FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED => EventKind::ConversationUsernames,
+            sys::FAITH_EVENT_MLS_RECEIVED => MlsMessageKind::from_wire_event(raw.value1 as u32)
+                .map_or(EventKind::Unknown(raw.type_), EventKind::MlsReceived),
             n => EventKind::Unknown(n),
         };
         let bytes: Vec<_> = raw
@@ -656,6 +785,18 @@ mod ownership_tests {
         };
         let client = Client::new(config()).unwrap();
         let original = client.identity().unwrap();
+        let mut credential = [0; sys::FAITH_MLS_CREDENTIAL_IDENTITY_SIZE as usize];
+        status(unsafe {
+            sys::faith_mls_credential_identity(
+                client.raw.as_ptr(),
+                credential.as_mut_ptr(),
+                credential.len(),
+            )
+        })
+        .unwrap();
+        assert_eq!(&credential[..16], &original.0.0);
+        assert_eq!(&credential[16..], &original.1.0);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         assert!(client.next_event().unwrap().is_none());
         assert!(client.ack_events(0).is_err());
         drop(client);
@@ -695,3 +836,6 @@ mod ownership_tests {
         assert_eq!(result, sys::FAITH_ERR_IO);
     }
 }
+
+#[cfg(test)]
+mod mls_tests;
