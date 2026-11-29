@@ -5,7 +5,116 @@
 #include <openssl/evp.h>
 #include <string.h>
 
+static faith_status_code_t _ref_hash(const char *label, const uint8_t *data,
+                                     size_t size,
+                                     uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
+static faith_status_code_t _add_ref(const uint8_t *data, size_t size,
+                                    size_t *offset, faith_mls_add_refs_t *out);
+static faith_status_code_t _welcome_ref(const uint8_t *data, size_t size,
+                                        faith_mls_add_refs_t *out);
 static faith_status_code_t _check_hpke_keys(const faith_mls_keypackage_t *kp);
+
+static faith_status_code_t _ref_hash(const char *label, const uint8_t *data,
+                                     size_t size,
+                                     uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
+  uint8_t prefix[64];
+  uint8_t *encoded_prefix = prefix;
+  size_t offset = 0;
+  const uint8_t label_size = strlen(label);
+
+  FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, &label_size, 1);
+  FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, label, label_size);
+
+  if (size < 64) {
+    const uint8_t short_size = size;
+    FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, &short_size, 1);
+  } else {
+    FAITH_ENCODE_U16_BE_RETURN(encoded_prefix, sizeof(prefix), offset, 0x4000 | size);
+  }
+
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  unsigned int digest_size = 0;
+  bool ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1 &&
+            EVP_DigestUpdate(ctx, prefix, offset) == 1 &&
+            EVP_DigestUpdate(ctx, data, size) == 1 &&
+            EVP_DigestFinal_ex(ctx, out, &digest_size) == 1 &&
+            digest_size == FAITH_MLS_KEYPACKAGE_REF_SIZE;
+  EVP_MD_CTX_free(ctx);
+
+  return ok ? FAITH_OK : FAITH_ERR_SSL;
+}
+
+static faith_status_code_t _add_ref(const uint8_t *data, size_t size,
+                                    size_t *offset, faith_mls_add_refs_t *out) {
+  if (out->count == FAITH_MLS_ADD_MAX)
+    return FAITH_ERR_INVALID;
+
+  uint16_t proposal_type;
+  FAITH_DECODE_U16_BE_RETURN(data, size, *offset, proposal_type);
+
+  if (proposal_type != 1)
+    return FAITH_ERR_INVALID;
+
+  uint8_t envelope[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
+  uint8_t *encoded = envelope;
+  size_t header = 0;
+  FAITH_ENCODE_U16_BE_RETURN(encoded, sizeof(envelope), header, FAITH_MLS_VERSION);
+  FAITH_ENCODE_U16_BE_RETURN(encoded, sizeof(envelope), header, 5);
+  FAITH_DECODE_RETURN(data, size, *offset, envelope + header,
+                      sizeof(envelope) - header);
+  _FH_CHECK_RETURN(faith_mls_keypackage_reference(envelope, sizeof(envelope),
+                                                 out->refs[out->count]));
+
+  out->by_reference[out->count] = false;
+  out->count++;
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _welcome_ref(const uint8_t *data, size_t size,
+                                        faith_mls_add_refs_t *out) {
+  size_t offset = 0;
+  uint16_t suite;
+  FAITH_DECODE_U16_BE_RETURN(data, size, offset, suite);
+
+  if (suite != FAITH_MLS_CIPHER_SUITE)
+    return FAITH_ERR_INVALID;
+
+  const uint8_t *entries;
+  size_t entries_size;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, entries, entries_size);
+
+  size_t entry_offset = 0;
+  const uint8_t *ref, *ignored;
+  size_t ref_size, field_size;
+  FAITH_DECODE_MLS_VECTOR_RETURN(entries, entries_size, entry_offset, ref, ref_size);
+
+  if (ref_size != FAITH_MLS_KEYPACKAGE_REF_SIZE)
+    return FAITH_ERR_INVALID;
+
+  FAITH_DECODE_MLS_VECTOR_RETURN(entries, entries_size, entry_offset, ignored, field_size);
+
+  if (field_size != FAITH_MLS_KEY_SIZE)
+    return FAITH_ERR_INVALID;
+
+  FAITH_DECODE_MLS_VECTOR_RETURN(entries, entries_size, entry_offset, ignored, field_size);
+
+  if (field_size <= 16 || entry_offset != entries_size)
+    return FAITH_ERR_INVALID;
+
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, ignored, field_size);
+  (void)ignored;
+
+  if (field_size <= 16 || offset != size)
+    return FAITH_ERR_INVALID;
+
+  size_t ref_offset = 0;
+  FAITH_DECODE_RETURN(ref, ref_size, ref_offset, out->refs[0], ref_size);
+  out->by_reference[0] = false;
+  out->count = 1;
+
+  return FAITH_OK;
+}
 
 static faith_status_code_t _check_hpke_keys(const faith_mls_keypackage_t *kp) {
   EVP_PKEY_CTX *generator = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
@@ -61,10 +170,11 @@ faith_mls_command_wrapper_encode(uint8_t *out, size_t cap,
   if (cap < size)
     return FAITH_ERR_OVERFLOW;
 
-  memcpy(out, wrapper->conversation_id.bytes, FAITH_CONVERSATION_ID_SIZE);
-  memcpy(out + FAITH_CONVERSATION_ID_SIZE, wrapper->message,
-         wrapper->message_size);
-  *out_size = size;
+  size_t offset = 0;
+  FAITH_APPEND_RETURN(out, cap, offset, wrapper->conversation_id.bytes,
+                      FAITH_CONVERSATION_ID_SIZE);
+  FAITH_APPEND_RETURN(out, cap, offset, wrapper->message, wrapper->message_size);
+  *out_size = offset;
 
   return FAITH_OK;
 }
@@ -76,9 +186,140 @@ faith_mls_command_wrapper_decode(const uint8_t *data, faith_body_size_t size,
       size > FAITH_COMMAND_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_INVALID;
 
-  memcpy(out->conversation_id.bytes, data, FAITH_CONVERSATION_ID_SIZE);
-  out->message = data + FAITH_CONVERSATION_ID_SIZE;
-  out->message_size = size - FAITH_CONVERSATION_ID_SIZE;
+  size_t offset = 0;
+  FAITH_DECODE_RETURN(data, size, offset, out->conversation_id.bytes,
+                      FAITH_CONVERSATION_ID_SIZE);
+  out->message_size = size - offset;
+  FAITH_DECODE_VIEW_RETURN(data, size, offset, out->message_size, out->message);
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_initial_add_refs(
+    const faith_mls_command_wrapper_t *wrapper, faith_command_type_t type,
+    faith_mls_add_refs_t *out) {
+  if (!wrapper || !wrapper->message || !out ||
+      wrapper->message_size > FAITH_MLS_COMMAND_WRAPPER_MESSAGE_MAX_SIZE)
+    return FAITH_ERR_INVALID;
+
+  out->count = 0;
+  const uint8_t *data = wrapper->message;
+  const size_t size = wrapper->message_size;
+  size_t offset = 0;
+  uint16_t version, format;
+  FAITH_DECODE_U16_BE_RETURN(data, size, offset, version);
+  const size_t authenticated_start = offset;
+  FAITH_DECODE_U16_BE_RETURN(data, size, offset, format);
+
+  if (version != FAITH_MLS_VERSION)
+    return FAITH_ERR_INVALID;
+
+  if (type == FAITH_COMMAND_MLS_WELCOME)
+    return format == 3 ? _welcome_ref(data + offset, size - offset, out)
+                       : FAITH_ERR_INVALID;
+
+  if (format != 1 ||
+      (type != FAITH_COMMAND_MLS_PROPOSAL && type != FAITH_COMMAND_MLS_COMMIT))
+    return FAITH_ERR_INVALID;
+
+  const uint8_t *group_id, *ignored;
+  size_t group_id_size, field_size;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, group_id, group_id_size);
+
+  if (group_id_size != FAITH_CONVERSATION_ID_SIZE ||
+      memcmp(group_id, wrapper->conversation_id.bytes, group_id_size))
+    return FAITH_ERR_INVALID;
+
+  uint64_t epoch;
+  uint8_t sender;
+  uint32_t leaf;
+  FAITH_DECODE_U64_BE_RETURN(data, size, offset, epoch);
+  FAITH_DECODE_RETURN(data, size, offset, &sender, 1);
+  FAITH_DECODE_U32_BE_RETURN(data, size, offset, leaf);
+
+  if (epoch != 0 || sender != 1 || leaf != 0)
+    return FAITH_ERR_INVALID;
+
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, ignored, field_size);
+  uint8_t content;
+  FAITH_DECODE_RETURN(data, size, offset, &content, 1);
+
+  if (type == FAITH_COMMAND_MLS_PROPOSAL) {
+    if (content != 2)
+      return FAITH_ERR_INVALID;
+
+    _FH_CHECK_RETURN(_add_ref(data, size, &offset, out));
+  } else {
+    if (content != 3)
+      return FAITH_ERR_INVALID;
+
+    const uint8_t *proposals;
+    size_t proposals_size;
+    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, proposals, proposals_size);
+
+    if (!proposals_size)
+      return FAITH_ERR_INVALID;
+
+    size_t proposal_offset = 0;
+
+    while (proposal_offset < proposals_size) {
+      uint8_t kind;
+      FAITH_DECODE_RETURN(proposals, proposals_size, proposal_offset, &kind, 1);
+
+      if (kind == 1) {
+        _FH_CHECK_RETURN(_add_ref(proposals, proposals_size, &proposal_offset, out));
+      } else {
+        if (kind != 2 || out->count == FAITH_MLS_ADD_MAX)
+          return FAITH_ERR_INVALID;
+
+        const uint8_t *ref;
+        size_t ref_size;
+        FAITH_DECODE_MLS_VECTOR_RETURN(proposals, proposals_size, proposal_offset, ref, ref_size);
+
+        if (ref_size != FAITH_MLS_KEYPACKAGE_REF_SIZE)
+          return FAITH_ERR_INVALID;
+
+        size_t ref_offset = 0;
+        FAITH_DECODE_RETURN(ref, ref_size, ref_offset, out->refs[out->count], ref_size);
+        out->by_reference[out->count] = true;
+        out->count++;
+      }
+
+    }
+
+    uint8_t path;
+    FAITH_DECODE_RETURN(data, size, offset, &path, 1);
+
+    if (path != 0)
+      return FAITH_ERR_INVALID;
+  }
+
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, ignored, field_size);
+
+  if (field_size != FAITH_ED25519_SIGNATURE_SIZE)
+    return FAITH_ERR_INVALID;
+
+  if (type == FAITH_COMMAND_MLS_COMMIT) {
+    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, ignored, field_size);
+
+    if (field_size != FAITH_MLS_KEY_SIZE)
+      return FAITH_ERR_INVALID;
+  }
+
+  const size_t authenticated_end = offset;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, ignored, field_size);
+  (void)ignored;
+
+  if (field_size != FAITH_MLS_KEY_SIZE || offset != size)
+    return FAITH_ERR_INVALID;
+
+  if (type == FAITH_COMMAND_MLS_PROPOSAL) {
+    /* leave the MLS version and membership tag out of the proposal hash */
+    _FH_CHECK_RETURN(_ref_hash("MLS 1.0 Proposal Reference",
+                               data + authenticated_start,
+                               authenticated_end - authenticated_start,
+                               out->proposal_ref));
+  }
 
   return FAITH_OK;
 }
@@ -254,23 +495,5 @@ faith_mls_keypackage_reference(const uint8_t *data, size_t size,
   faith_mls_keypackage_t kp;
   _FH_CHECK_RETURN(faith_mls_keypackage_decode(data, size, &kp));
 
-  const char label[] = "MLS 1.0 KeyPackage Reference";
-  uint8_t buffer[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE + sizeof(label)];
-  uint8_t *input = buffer;
-  const size_t kp_size = FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE - 4;
-  size_t offset = 0;
-  uint8_t length = sizeof(label) - 1;
-  uint8_t kp_length[] = {0x40 | (uint8_t)(kp_size >> 8), (uint8_t)kp_size};
-  FAITH_APPEND_RETURN(input, sizeof(buffer), offset, &length, 1);
-  FAITH_APPEND_RETURN(input, sizeof(buffer), offset, label, sizeof(label) - 1);
-  FAITH_APPEND_RETURN(input, sizeof(buffer), offset, kp_length,
-                      sizeof(kp_length));
-  FAITH_APPEND_RETURN(input, sizeof(buffer), offset, data + 4, kp_size);
-  unsigned int digest_size = 0;
-
-  if (EVP_Digest(input, offset, out, &digest_size, EVP_sha256(), NULL) != 1 ||
-      digest_size != FAITH_MLS_KEYPACKAGE_REF_SIZE)
-    return FAITH_ERR_SSL;
-
-  return FAITH_OK;
+  return _ref_hash("MLS 1.0 KeyPackage Reference", data + 4, size - 4, out);
 }

@@ -26,3 +26,11 @@ faith_mls_keypackage_discard(faith_client_t *client,
 faith_status_code_t
 faith_mls_keypackage_submit(faith_client_t *client,
                             const uint8_t   ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
+
+faith_status_code_t faith_mls_keypackage_offer(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
+
+faith_status_code_t faith_mls_send(
+    faith_client_t *client, faith_command_type_t type,
+    const faith_mls_command_wrapper_t *wrapper);

@@ -30,7 +30,8 @@
   X(FAITH_EVENT_GROUP_RECEIVED, 17)                                            \
   X(FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED, 18)                             \
   X(FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED, 19)                            \
-  X(FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, 20)
+  X(FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, 20)                            \
+  X(FAITH_EVENT_MLS_RECEIVED, 21)
 
 typedef enum {
 #define X(name, value) name = value,
@@ -144,6 +145,11 @@ faith_status_code_t faith_client_request_conversation_with_disclosure(
     faith_client_t *client, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *recipient, bool force_username_disclosure,
     bool disclose_username);
+
+faith_status_code_t faith_client_request_conversation_with_options(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    const faith_auth_id_t *recipient, bool force_username_disclosure,
+    bool disclose_username, bool mls);
 
 faith_status_code_t faith_client_respond_conversation(
     faith_client_t *client, const faith_conversation_id_t *conversation,

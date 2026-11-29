@@ -115,8 +115,8 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
   sess->command_count++;
   s->command_count++;
 
-  switch (cmd.type) {
-  case FAITH_COMMAND_MLS_KEYPACKAGE: {
+  if (cmd.type == FAITH_COMMAND_MLS_KEYPACKAGE &&
+      cmd.payload_size == FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE) {
     time_t package_now = time(NULL);
     faith_status_code_t rc = package_now < 0 ? FAITH_ERR_SSL
         : faith_mls_keypackage_verify(
@@ -132,6 +132,27 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
                              : FAITH_COMMAND_ERR_BAD_COMMAND,
         rc == FAITH_OK ? FAITH_COMMAND_RESULT_ACCEPTED
                        : FAITH_COMMAND_RESULT_REJECTED);
+  }
+
+  switch (cmd.type) {
+  case FAITH_COMMAND_MLS_KEYPACKAGE:
+  case FAITH_COMMAND_MLS_PROPOSAL:
+  case FAITH_COMMAND_MLS_COMMIT:
+  case FAITH_COMMAND_MLS_WELCOME: {
+    faith_status_code_t rc = command_handle_mls(s, cl, &cmd);
+    free(cmd.payload);
+
+    if (rc == FAITH_OK)
+      return rc;
+
+    return command_queue_result(
+        s, cl, &cmd.cmd_id, cmd.type,
+        rc == FAITH_ERR_UNAUTHORIZED ? FAITH_COMMAND_ERR_UNAUTHORIZED
+        : rc == FAITH_ERR_INVALID || rc == FAITH_ERR_BAD_ENVELOPE ||
+          rc == FAITH_ERR_BAD_FRAME || rc == FAITH_ERR_EXPIRED
+                                 ? FAITH_COMMAND_ERR_BAD_COMMAND
+                                 : FAITH_COMMAND_ERR_INTERNAL_ERROR,
+        FAITH_COMMAND_RESULT_REJECTED);
   }
 
   case FAITH_COMMAND_CONVERSATION_REQUEST:

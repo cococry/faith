@@ -1113,22 +1113,31 @@ client_dispatch_event(faith_client_t               *client,
   case FAITH_EVENT_CONVERSATION_REQUEST:
   case FAITH_EVENT_CONVERSATION_RESPONSE: {
     bool request = event->type == FAITH_EVENT_CONVERSATION_REQUEST;
-    bool force = request && event->data_size > FAITH_CONVERSATION_REQUEST_SIZE;
+    uint8_t flags = 0;
     char inviter[FAITH_USERNAME_MAX + 1] = {0};
 
-    if (force) {
-      size_t size = event->data_size - FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
-      const char *name =
-          (const char *)event->data + FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
-
-      if (!size || event->data[FAITH_CONVERSATION_REQUEST_SIZE] != 1 ||
-          !faith_username_valid(name, size))
+    if (request) {
+      if (event->data_size < FAITH_CONVERSATION_REQUEST_SIZE)
         return FAITH_ERR_BAD_ENVELOPE;
 
-      memcpy(inviter, name, size);
-    } else if (request ? event->data_size != FAITH_CONVERSATION_REQUEST_SIZE
-                       : event->data_size != FAITH_CONVERSATION_RESPONSE_SIZE ||
-                             event->data[FAITH_CONVERSATION_REQUEST_SIZE] > 1) {
+      if (event->data_size > FAITH_CONVERSATION_REQUEST_SIZE) {
+        flags = event->data[FAITH_CONVERSATION_REQUEST_SIZE];
+        size_t size = event->data_size - FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
+        const char *name =
+            (const char *)event->data + FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
+
+        if (!flags || (flags & ~(FAITH_CONVERSATION_REQUEST_FORCE |
+                                 FAITH_CONVERSATION_REQUEST_MLS)) ||
+            (flags & FAITH_CONVERSATION_REQUEST_FORCE
+                 ? !size || !faith_username_valid(name, size)
+                 : size != 0))
+          return FAITH_ERR_BAD_ENVELOPE;
+
+        memcpy(inviter, name, size);
+      }
+
+    } else if (event->data_size != FAITH_CONVERSATION_RESPONSE_SIZE ||
+               event->data[FAITH_CONVERSATION_REQUEST_SIZE] > 1) {
       return FAITH_ERR_BAD_ENVELOPE;
     }
 
@@ -1144,7 +1153,7 @@ client_dispatch_event(faith_client_t               *client,
         request ? FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED
                 : FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED,
         event->seq_num,
-        request ? force : event->data[FAITH_CONVERSATION_REQUEST_SIZE],
+        request ? flags : event->data[FAITH_CONVERSATION_REQUEST_SIZE],
         event->data, event->data + FAITH_CONVERSATION_ID_SIZE, inviter, NULL,
         0));
     break;
@@ -1186,6 +1195,40 @@ client_dispatch_event(faith_client_t               *client,
     faith_status_code_t rc = client_push_event_ex(
         client, FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, event->seq_num, 0,
         event->data, NULL, NULL, copy, event->data_size);
+
+    if (rc != FAITH_OK) {
+      free(copy);
+
+      return rc;
+    }
+
+    break;
+  }
+
+  case FAITH_EVENT_MLS_KEYPACKAGE:
+  case FAITH_EVENT_MLS_PROPOSAL:
+  case FAITH_EVENT_MLS_COMMIT:
+  case FAITH_EVENT_MLS_WELCOME: {
+    faith_mls_command_wrapper_t wrapper;
+    _FH_CHECK_RETURN(faith_mls_command_wrapper_decode(event->data, event->data_size,
+                                                     &wrapper));
+
+    if (client->store_event) {
+      _FH_CHECK_RETURN(client->store_event(
+          client->store_event_context, &client->ident.auth_id,
+          &client->ident.device_id, event->seq_num, event->type, event->data,
+          event->data_size));
+    }
+
+    char *copy = malloc(wrapper.message_size);
+
+    if (!copy)
+      return FAITH_ERR_NOMEM;
+
+    memcpy(copy, wrapper.message, wrapper.message_size);
+    faith_status_code_t rc = client_push_event_ex(
+        client, FAITH_EVENT_MLS_RECEIVED, event->seq_num, event->type,
+        wrapper.conversation_id.bytes, NULL, NULL, copy, wrapper.message_size);
 
     if (rc != FAITH_OK) {
       free(copy);
@@ -2919,6 +2962,15 @@ faith_status_code_t faith_client_request_conversation_with_disclosure(
     faith_client_t *client, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *recipient, bool force_username_disclosure,
     bool disclose_username) {
+  return faith_client_request_conversation_with_options(
+      client, conversation, recipient, force_username_disclosure,
+      disclose_username, false);
+}
+
+faith_status_code_t faith_client_request_conversation_with_options(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    const faith_auth_id_t *recipient, bool force_username_disclosure,
+    bool disclose_username, bool mls) {
   if (!client || !conversation || !recipient ||
       faith_client_id_equal(*recipient, client->ident.auth_id))
     return FAITH_ERR_INVALID;
@@ -2930,6 +2982,9 @@ faith_status_code_t faith_client_request_conversation_with_disclosure(
   uint8_t flags = force_username_disclosure ? FAITH_CONVERSATION_REQUEST_FORCE
                   : disclose_username ? FAITH_CONVERSATION_REQUEST_DISCLOSE
                                       : 0;
+  if (mls)
+    flags |= FAITH_CONVERSATION_REQUEST_MLS;
+
   payload[FAITH_CONVERSATION_REQUEST_SIZE] = flags;
 
   return client_send_command(
