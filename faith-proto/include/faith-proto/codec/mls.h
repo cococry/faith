@@ -1,0 +1,42 @@
+#pragma once
+
+#include "../core/core.h"
+#include "auth.h"
+
+#define FAITH_MLS_VERSION 1u
+#define FAITH_MLS_CIPHER_SUITE 0x0001u
+#define FAITH_MLS_KEY_SIZE 32u
+#define FAITH_MLS_KEYPACKAGE_REF_SIZE 32u
+#define FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE 304u
+
+typedef struct {
+  uint8_t init_key[FAITH_MLS_KEY_SIZE];
+  uint8_t encryption_key[FAITH_MLS_KEY_SIZE];
+  uint8_t signature_key[FAITH_MLS_KEY_SIZE];
+  faith_auth_id_t auth_id;
+  faith_device_id_t device_id;
+  uint64_t not_before;
+  uint64_t not_after;
+  uint8_t leaf_signature[FAITH_ED25519_SIGNATURE_SIZE];
+  uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE];
+} faith_mls_keypackage_t;
+
+faith_status_code_t
+faith_mls_keypackage_encode(uint8_t *out, size_t cap, size_t *out_size,
+                            const faith_mls_keypackage_t *keypackage);
+faith_status_code_t faith_mls_keypackage_decode(const uint8_t *data,
+                                                size_t size,
+                                                faith_mls_keypackage_t *out);
+
+faith_status_code_t
+faith_mls_keypackage_sign_content(const faith_mls_keypackage_t *keypackage,
+                                  bool leaf, uint8_t *out, size_t cap,
+                                  size_t *out_size);
+
+faith_status_code_t faith_mls_keypackage_verify(
+    const uint8_t *data, size_t size, const faith_auth_id_t *expected_auth,
+    const faith_device_id_t *expected_device, uint64_t now);
+
+faith_status_code_t
+faith_mls_keypackage_reference(const uint8_t *data, size_t size,
+                               uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]);

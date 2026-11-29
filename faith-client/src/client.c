@@ -23,6 +23,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "mls_internal.h"
+
 #define STB_DS_IMPLEMENTATION
 #include <third_party/stb_ds.h>
 
@@ -112,6 +114,9 @@ struct faith_client {
   SSL_CTX *ssl_ctx;
 
   uint16_t proto_ver;
+
+  faith_mls_pending_keypackage_t *mls_keypackages;
+  size_t                         mls_keypackage_count;
 
   client_side_identity_t ident;
   char                   username[FAITH_USERNAME_MAX + 1];
@@ -2504,6 +2509,7 @@ void faith_client_destroy(faith_client_t *client) {
     free(client->ev_queue[index].chat_message);
   }
 
+  _faith_mls_keypackages_destroy(client->mls_keypackages);
   hmfree(client->pending_command_map);
   free(client->pending_device_link_req);
   pthread_mutex_destroy(&client->command_lock);
@@ -3038,4 +3044,89 @@ faith_status_code_t faith_client_create_group(faith_client_t        *client,
     memcpy(conversation_id, packet.conversation_id, 16);
 
   return FAITH_OK;
+}
+
+faith_status_code_t _faith_client_mls_keypackage_add(
+    faith_client_t *client, faith_mls_pending_keypackage_t *package) {
+  if (!client || !package)
+    return FAITH_ERR_INVALID;
+
+  pthread_mutex_lock(&client->lock);
+
+  if (client->mls_keypackage_count >= 64) {
+    pthread_mutex_unlock(&client->lock);
+
+    return FAITH_ERR_TOO_LARGE;
+  }
+
+  package->next = client->mls_keypackages;
+  client->mls_keypackages = package;
+  client->mls_keypackage_count++;
+  pthread_mutex_unlock(&client->lock);
+
+  return FAITH_OK;
+}
+
+faith_status_code_t _faith_client_mls_keypackage_export(
+    faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
+    uint8_t *out, size_t cap, size_t *out_size) {
+  if (!out_size)
+    return FAITH_ERR_INVALID;
+
+  *out_size = 0;
+
+  if (!client || !ref || !out)
+    return FAITH_ERR_INVALID;
+
+  if (cap < FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE)
+    return FAITH_ERR_OVERFLOW;
+
+  faith_status_code_t rc = FAITH_ERR_NOT_FOUND;
+  pthread_mutex_lock(&client->lock);
+
+  for (faith_mls_pending_keypackage_t *p = client->mls_keypackages; p; p = p->next) {
+    if (!memcmp(ref, p->ref, FAITH_MLS_KEYPACKAGE_REF_SIZE)) {
+      memcpy(out, p->envelope, sizeof(p->envelope));
+      *out_size = sizeof(p->envelope);
+      rc = FAITH_OK;
+      break;
+    }
+  }
+
+  pthread_mutex_unlock(&client->lock);
+
+  return rc;
+}
+
+faith_status_code_t _faith_client_mls_keypackage_discard(
+    faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
+  if (!client || !ref)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_pending_keypackage_t *removed = NULL;
+  pthread_mutex_lock(&client->lock);
+  faith_mls_pending_keypackage_t **link = &client->mls_keypackages;
+
+  while (*link) {
+    if (!memcmp(ref, (*link)->ref, FAITH_MLS_KEYPACKAGE_REF_SIZE)) {
+      removed = *link;
+      *link = removed->next;
+      removed->next = NULL;
+      client->mls_keypackage_count--;
+      break;
+    }
+
+    link = &(*link)->next;
+  }
+
+  pthread_mutex_unlock(&client->lock);
+  faith_status_code_t rc = removed ? FAITH_OK : FAITH_ERR_NOT_FOUND;
+  _faith_mls_keypackages_destroy(removed);
+
+  return rc;
+}
+
+faith_status_code_t _faith_client_send_command(
+    faith_client_t *client, uint8_t *data, size_t size, faith_command_type_t type) {
+  return client_send_command(client, data, size, type, _notify_command_result);
 }

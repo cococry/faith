@@ -1,8 +1,10 @@
 #include "dispatch.h"
 
 #include <faith-proto/codec/auth.h>
+#include <faith-proto/codec/mls.h>
 #include <faith-proto/codec/codec.h>
 #include <faith-proto/core/core.h>
+#include <time.h>
 
 #include "../server/client_io.h"
 
@@ -114,6 +116,24 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
   s->command_count++;
 
   switch (cmd.type) {
+  case FAITH_COMMAND_MLS_KEYPACKAGE: {
+    time_t package_now = time(NULL);
+    faith_status_code_t rc = package_now < 0 ? FAITH_ERR_SSL
+        : faith_mls_keypackage_verify(
+            cmd.payload, cmd.payload_size, &cl->ident.auth_id,
+            &cl->ident.device_id, (uint64_t)package_now);
+    free(cmd.payload);
+
+    return command_queue_result(
+        s, cl, &cmd.cmd_id, cmd.type,
+        rc == FAITH_OK ? FAITH_COMMAND_ERR_NONE
+        : rc == FAITH_ERR_UNAUTHORIZED ? FAITH_COMMAND_ERR_UNAUTHORIZED
+        : rc == FAITH_ERR_SSL ? FAITH_COMMAND_ERR_INTERNAL_ERROR
+                             : FAITH_COMMAND_ERR_BAD_COMMAND,
+        rc == FAITH_OK ? FAITH_COMMAND_RESULT_ACCEPTED
+                       : FAITH_COMMAND_RESULT_REJECTED);
+  }
+
   case FAITH_COMMAND_CONVERSATION_REQUEST:
   case FAITH_COMMAND_CONVERSATION_RESPONSE:
   case FAITH_COMMAND_GROUP_DELIVER: {

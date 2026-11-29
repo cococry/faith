@@ -71,12 +71,6 @@ typedef struct {
   faith_conversation_id_t conversation_id;
 } faith_event_conversation_created_t;
 
-typedef struct {
-  uint8_t* init_pubkey;
-  uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE];
-} faith_event_mls_keypackage_t;
-
-
 #define FAITH_EVENT_CONVERSATION_CREATED_DATA_SIZE                             \
   _FAITH_BODY_SIZE(FAITH_CONVERSATION_ID_SIZE)
 

@@ -3,6 +3,7 @@
 #include "../core/core.h"
 #include "envelopes.h"
 #include "msg.h"
+#include "mls.h"
 
 #include "auth.h"
 #include "server.h"
