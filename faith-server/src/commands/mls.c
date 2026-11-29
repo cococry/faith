@@ -11,7 +11,7 @@ typedef struct {
   faith_command_type_t        type;
   faith_auth_id_t             auth;
   faith_device_id_t           device;
-  faith_mls_command_wrapper_t wrapper;
+  faith_mls_message_wrapper_t wrapper;
   faith_mls_add_refs_t        adds;
   uint64_t                    expires_at;
   bool                        queued;
@@ -292,8 +292,8 @@ static void _complete(void *owner, void *data, faith_status_code_t status) {
 
 faith_status_code_t command_handle_mls(server_state_t *s, client_conn_t *cl,
                                        const faith_envl_cts_command_t *cmd) {
-  faith_mls_command_wrapper_t wrapper;
-  _FH_CHECK_RETURN(faith_mls_command_wrapper_decode(
+  faith_mls_message_wrapper_t wrapper;
+  _FH_CHECK_RETURN(faith_mls_message_wrapper_decode(
       cmd->payload, cmd->payload_size, &wrapper));
 
   faith_mls_add_refs_t     adds = {0};

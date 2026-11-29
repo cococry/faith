@@ -205,7 +205,7 @@ faith_status_code_t faith_mls_keypackage_offer(
   size_t size = 0;
   _FH_CHECK_RETURN(faith_mls_keypackage_export(client, ref, envelope,
                                                sizeof(envelope), &size));
-  faith_mls_command_wrapper_t wrapper = {
+  faith_mls_message_wrapper_t wrapper = {
       .conversation_id = *conversation, .message = envelope, .message_size = size};
 
   return faith_mls_send(client, FAITH_COMMAND_MLS_KEYPACKAGE, &wrapper);
@@ -213,7 +213,7 @@ faith_status_code_t faith_mls_keypackage_offer(
 
 faith_status_code_t faith_mls_send(
     faith_client_t *client, faith_command_type_t type,
-    const faith_mls_command_wrapper_t *wrapper) {
+    const faith_mls_message_wrapper_t *wrapper) {
   if (!client || !wrapper)
     return FAITH_ERR_INVALID;
 
@@ -228,7 +228,7 @@ faith_status_code_t faith_mls_send(
 
   uint8_t payload[FAITH_COMMAND_PAYLOAD_SIZE_MAX];
   faith_body_size_t size;
-  _FH_CHECK_RETURN(faith_mls_command_wrapper_encode(payload, sizeof(payload), &size,
+  _FH_CHECK_RETURN(faith_mls_message_wrapper_encode(payload, sizeof(payload), &size,
                                                    wrapper));
 
   return _faith_client_send_command(client, payload, size, type);

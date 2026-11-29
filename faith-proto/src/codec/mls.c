@@ -156,12 +156,12 @@ cleanup:
 }
 
 faith_status_code_t
-faith_mls_command_wrapper_encode(uint8_t *out, size_t cap,
+faith_mls_message_wrapper_encode(uint8_t *out, size_t cap,
                                  faith_body_size_t *out_size,
-                                 const faith_mls_command_wrapper_t *wrapper) {
+                                 const faith_mls_message_wrapper_t *wrapper) {
   if (!out || !out_size || !wrapper || !wrapper->message ||
       !wrapper->message_size ||
-      wrapper->message_size > FAITH_MLS_COMMAND_WRAPPER_MESSAGE_MAX_SIZE)
+      wrapper->message_size > FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_INVALID;
 
   const faith_body_size_t size =
@@ -180,8 +180,8 @@ faith_mls_command_wrapper_encode(uint8_t *out, size_t cap,
 }
 
 faith_status_code_t
-faith_mls_command_wrapper_decode(const uint8_t *data, faith_body_size_t size,
-                                 faith_mls_command_wrapper_t *out) {
+faith_mls_message_wrapper_decode(const uint8_t *data, faith_body_size_t size,
+                                 faith_mls_message_wrapper_t *out) {
   if (!data || !out || size <= FAITH_CONVERSATION_ID_SIZE ||
       size > FAITH_COMMAND_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_INVALID;
@@ -196,10 +196,10 @@ faith_mls_command_wrapper_decode(const uint8_t *data, faith_body_size_t size,
 }
 
 faith_status_code_t faith_mls_initial_add_refs(
-    const faith_mls_command_wrapper_t *wrapper, faith_command_type_t type,
+    const faith_mls_message_wrapper_t *wrapper, faith_command_type_t type,
     faith_mls_add_refs_t *out) {
   if (!wrapper || !wrapper->message || !out ||
-      wrapper->message_size > FAITH_MLS_COMMAND_WRAPPER_MESSAGE_MAX_SIZE)
+      wrapper->message_size > FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_INVALID;
 
   out->count = 0;

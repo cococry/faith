@@ -10,14 +10,14 @@
 #define FAITH_MLS_KEYPACKAGE_REF_SIZE 32u
 #define FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE 304u
 #define FAITH_MLS_ADD_MAX 31u
-#define FAITH_MLS_COMMAND_WRAPPER_MESSAGE_MAX_SIZE \
+#define FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX \
   (FAITH_COMMAND_PAYLOAD_SIZE_MAX - FAITH_CONVERSATION_ID_SIZE)
 
 typedef struct {
   faith_conversation_id_t conversation_id;
   const uint8_t          *message;
   faith_body_size_t       message_size;
-} faith_mls_command_wrapper_t;
+} faith_mls_message_wrapper_t;
 
 typedef struct {
   size_t count;
@@ -27,16 +27,16 @@ typedef struct {
 } faith_mls_add_refs_t;
 
 faith_status_code_t
-faith_mls_command_wrapper_encode(uint8_t *out, size_t cap,
+faith_mls_message_wrapper_encode(uint8_t *out, size_t cap,
                                  faith_body_size_t *out_size,
-                                 const faith_mls_command_wrapper_t *wrapper);
+                                 const faith_mls_message_wrapper_t *wrapper);
 
 faith_status_code_t
-faith_mls_command_wrapper_decode(const uint8_t *data, faith_body_size_t size,
-                                 faith_mls_command_wrapper_t *out);
+faith_mls_message_wrapper_decode(const uint8_t *data, faith_body_size_t size,
+                                 faith_mls_message_wrapper_t *out);
 
 faith_status_code_t faith_mls_initial_add_refs(
-    const faith_mls_command_wrapper_t *wrapper, faith_command_type_t type,
+    const faith_mls_message_wrapper_t *wrapper, faith_command_type_t type,
     faith_mls_add_refs_t *out);
 
 typedef struct {

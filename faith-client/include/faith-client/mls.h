@@ -33,4 +33,4 @@ faith_status_code_t faith_mls_keypackage_offer(
 
 faith_status_code_t faith_mls_send(
     faith_client_t *client, faith_command_type_t type,
-    const faith_mls_command_wrapper_t *wrapper);
+    const faith_mls_message_wrapper_t *wrapper);

@@ -565,7 +565,7 @@ impl Client {
     }
 
     pub fn send_mls(&self, kind: MlsMessageKind, conversation: Id, message: &[u8]) -> Result<()> {
-        let wrapper = sys::faith_mls_command_wrapper_t {
+        let wrapper = sys::faith_mls_message_wrapper_t {
             conversation_id: sys::faith_conversation_id_t {
                 bytes: conversation.0,
             },
