@@ -222,8 +222,8 @@ faith_status_code_t faith_mls_send(
       return FAITH_ERR_INVALID;
 
   } else {
-    faith_mls_add_refs_t adds;
-    _FH_CHECK_RETURN(faith_mls_initial_add_refs(wrapper, type, &adds));
+    faith_mls_delivery_t delivery;
+    _FH_CHECK_RETURN(faith_mls_delivery_decode(wrapper, type, &delivery));
   }
 
   uint8_t payload[FAITH_COMMAND_PAYLOAD_SIZE_MAX];

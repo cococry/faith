@@ -9,7 +9,7 @@
 #define FAITH_MLS_KEY_SIZE 32u
 #define FAITH_MLS_KEYPACKAGE_REF_SIZE 32u
 #define FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE 304u
-#define FAITH_MLS_ADD_MAX 31u
+#define FAITH_MLS_PROPOSALS_MAX 31u
 #define FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX \
   (FAITH_COMMAND_PAYLOAD_SIZE_MAX - FAITH_CONVERSATION_ID_SIZE)
 
@@ -19,12 +19,28 @@ typedef struct {
   faith_body_size_t       message_size;
 } faith_mls_message_wrapper_t;
 
+typedef enum {
+  FAITH_MLS_ADD,
+  FAITH_MLS_REMOVE,
+  FAITH_MLS_PROPOSAL_REFERENCE
+} faith_mls_change_kind_t;
+
 typedef struct {
+  faith_mls_change_kind_t kind;
+  uint32_t leaf;
+  uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE];
+} faith_mls_change_t;
+
+typedef struct {
+  uint64_t epoch;
+  uint32_t sender_leaf;
+  bool has_path;
+  faith_auth_id_t path_auth;
+  faith_device_id_t path_device;
   size_t count;
-  uint8_t refs[FAITH_MLS_ADD_MAX][FAITH_MLS_KEYPACKAGE_REF_SIZE];
-  bool by_reference[FAITH_MLS_ADD_MAX];
+  faith_mls_change_t changes[FAITH_MLS_PROPOSALS_MAX];
   uint8_t proposal_ref[FAITH_MLS_KEYPACKAGE_REF_SIZE];
-} faith_mls_add_refs_t;
+} faith_mls_delivery_t;
 
 faith_status_code_t
 faith_mls_message_wrapper_encode(uint8_t *out, size_t cap,
@@ -35,9 +51,9 @@ faith_status_code_t
 faith_mls_message_wrapper_decode(const uint8_t *data, faith_body_size_t size,
                                  faith_mls_message_wrapper_t *out);
 
-faith_status_code_t faith_mls_initial_add_refs(
+faith_status_code_t faith_mls_delivery_decode(
     const faith_mls_message_wrapper_t *wrapper, faith_command_type_t type,
-    faith_mls_add_refs_t *out);
+    faith_mls_delivery_t *out);
 
 typedef struct {
   uint8_t init_key[FAITH_MLS_KEY_SIZE];

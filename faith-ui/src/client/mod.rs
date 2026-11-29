@@ -894,6 +894,7 @@ impl Worker {
                     EventKind::MlsReceived(kind) => {
                         tracing::info!(
                             ?kind, conversation = %event.ids[0], sequence = event.value0,
+                            proposal = ?event.mls_proposal_kind(), stub = ?event.mls_application_stub(),
                             "MLS event received and stored"
                         );
                     }

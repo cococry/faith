@@ -1208,7 +1208,9 @@ client_dispatch_event(faith_client_t               *client,
   case FAITH_EVENT_MLS_KEYPACKAGE:
   case FAITH_EVENT_MLS_PROPOSAL:
   case FAITH_EVENT_MLS_COMMIT:
-  case FAITH_EVENT_MLS_WELCOME: {
+  case FAITH_EVENT_MLS_WELCOME:
+  case FAITH_EVENT_MLS_APPLICATION:
+  case FAITH_EVENT_MLS_GROUP_INFO: {
     faith_mls_message_wrapper_t wrapper;
     _FH_CHECK_RETURN(faith_mls_message_wrapper_decode(event->data, event->data_size,
                                                      &wrapper));

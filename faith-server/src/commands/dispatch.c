@@ -138,7 +138,9 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
   case FAITH_COMMAND_MLS_KEYPACKAGE:
   case FAITH_COMMAND_MLS_PROPOSAL:
   case FAITH_COMMAND_MLS_COMMIT:
-  case FAITH_COMMAND_MLS_WELCOME: {
+  case FAITH_COMMAND_MLS_WELCOME:
+  case FAITH_COMMAND_MLS_APPLICATION:
+  case FAITH_COMMAND_MLS_GROUP_INFO: {
     faith_status_code_t rc = command_handle_mls(s, cl, &cmd);
     free(cmd.payload);
 

@@ -15,6 +15,9 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod mls_wire;
+pub use mls_wire::{MlsApplication, MlsApplicationStub, MlsProposalKind, MlsStub, MlsStubChange};
+
 pub const GROUP_PACKET_EVENT: u32 = sys::FAITH_EVENT_GROUP_PACKET;
 
 pub const MLS_REQUEST_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_MLS as u8;
@@ -24,18 +27,22 @@ pub const MLS_KEYPACKAGE_REF_SIZE: usize = sys::FAITH_MLS_KEYPACKAGE_REF_SIZE as
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MlsMessageKind {
     KeyPackage,
-    AddProposal,
+    Proposal,
     Commit,
     Welcome,
+    Application,
+    GroupInfo,
 }
 
 impl MlsMessageKind {
     pub fn from_wire_event(kind: u32) -> Option<Self> {
         match kind {
             sys::FAITH_EVENT_MLS_KEYPACKAGE => Some(Self::KeyPackage),
-            sys::FAITH_EVENT_MLS_PROPOSAL => Some(Self::AddProposal),
+            sys::FAITH_EVENT_MLS_PROPOSAL => Some(Self::Proposal),
             sys::FAITH_EVENT_MLS_COMMIT => Some(Self::Commit),
             sys::FAITH_EVENT_MLS_WELCOME => Some(Self::Welcome),
+            sys::FAITH_EVENT_MLS_APPLICATION => Some(Self::Application),
+            sys::FAITH_EVENT_MLS_GROUP_INFO => Some(Self::GroupInfo),
             _ => None,
         }
     }
@@ -43,9 +50,11 @@ impl MlsMessageKind {
     fn command(self) -> u32 {
         match self {
             Self::KeyPackage => sys::FAITH_COMMAND_MLS_KEYPACKAGE,
-            Self::AddProposal => sys::FAITH_COMMAND_MLS_PROPOSAL,
+            Self::Proposal => sys::FAITH_COMMAND_MLS_PROPOSAL,
             Self::Commit => sys::FAITH_COMMAND_MLS_COMMIT,
             Self::Welcome => sys::FAITH_COMMAND_MLS_WELCOME,
+            Self::Application => sys::FAITH_COMMAND_MLS_APPLICATION,
+            Self::GroupInfo => sys::FAITH_COMMAND_MLS_GROUP_INFO,
         }
     }
 }
@@ -364,9 +373,11 @@ impl Event {
 
         let kind = [
             MlsMessageKind::KeyPackage,
-            MlsMessageKind::AddProposal,
+            MlsMessageKind::Proposal,
             MlsMessageKind::Commit,
             MlsMessageKind::Welcome,
+            MlsMessageKind::Application,
+            MlsMessageKind::GroupInfo,
         ]
         .into_iter()
         .find(|kind| u64::from(kind.command()) == self.value0)?;

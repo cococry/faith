@@ -28,6 +28,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO faith_app;
 GRANT SELECT,INSERT,UPDATE,DELETE ON users,devices,device_event_inboxes,device_events,event_storage_usage,conversations,conversation_requests TO faith_app;
 GRANT SELECT,INSERT,UPDATE ON mls_admissions TO faith_app;
+GRANT SELECT,INSERT,DELETE ON mls_proposals TO faith_app;
 GRANT EXECUTE ON FUNCTION expire_device_events() TO faith_app;
 COMMIT;
 SQL
