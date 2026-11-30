@@ -4,6 +4,10 @@
 
 #define _MODULE_NAME "db/device_repo"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t db_device_repo_insert(faith_db_t             *db,
                                           const faith_auth_id_t  *auth_id,
                                           const db_user_device_t *device) {

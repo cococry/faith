@@ -33,7 +33,7 @@ typedef struct {
       ptrdiff_t _fh_iter_count = hmlen(_fh_iter_devices);                      \
                                                                                \
       for (ptrdiff_t _fh_iter_i = 0; _fh_iter_i < _fh_iter_count;              \
-           ++_fh_iter_i) {                                                     \
+           _fh_iter_i++) {                                                     \
         if (!_fh_iter_devices[_fh_iter_i].value ||                             \
             !_fh_iter_devices[_fh_iter_i].value->conn)                         \
           continue;                                                            \
@@ -71,7 +71,7 @@ typedef struct {
       ptrdiff_t _fh_iter_count = hmlen(_fh_iter_devices);                      \
                                                                                \
       for (ptrdiff_t _fh_iter_i = 0; _fh_iter_i < _fh_iter_count;              \
-           ++_fh_iter_i) {                                                     \
+           _fh_iter_i++) {                                                     \
         if (!_fh_iter_devices[_fh_iter_i].value)                               \
           continue;                                                            \
                                                                                \

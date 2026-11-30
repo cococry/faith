@@ -8,8 +8,8 @@
 #include "../third_party/third_party/nob.h"
 
 #define command(arg, commands, name, signature, description)                   \
-  command_loc(__FILE__, __LINE__, (arg), (commands), (name), (signature),      \
-              (description))
+  _nob_command_loc(__FILE__, __LINE__, (arg), (commands), (name), (signature), \
+                   (description))
 
 #define BUILD_FOLDER   "./build/"
 #define OBJECT_FOLDER  BUILD_FOLDER "obj/"
@@ -54,12 +54,22 @@ static const char *faith_proto_objects[] = {
     OBJECT_FOLDER "core_core.o",        OBJECT_FOLDER "core_crypto.o",
 };
 
-static void commands_reset(Commands *commands) {
+static void _nob_commands_reset(Commands *commands);
+static void _nob_print_available_commands(Commands commands);
+static bool _nob_command_loc(const char *file, int line, const char *arg,
+                             Commands *commands, const char *name,
+                             const char *signature, const char *description);
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object);
+static bool _nob_archive_static_library(void);
+static bool _nob_build(void);
+
+static void _nob_commands_reset(Commands *commands) {
   commands->count = 0;
   commands->picked = false;
 }
 
-static void print_available_commands(Commands commands) {
+static void _nob_print_available_commands(Commands commands) {
   size_t max_name_width = 0;
   size_t max_sign_width = 0;
 
@@ -82,9 +92,9 @@ static void print_available_commands(Commands commands) {
   }
 }
 
-static bool command_loc(const char *file, int line, const char *arg,
-                        Commands *commands, const char *name,
-                        const char *signature, const char *description) {
+static bool _nob_command_loc(const char *file, int line, const char *arg,
+                             Commands *commands, const char *name,
+                             const char *signature, const char *description) {
   if (commands->picked) {
     fprintf(stderr,
             "%s:%d: ASSERTION FAILED: the branch for command `%s` fell "
@@ -116,8 +126,8 @@ static bool command_loc(const char *file, int line, const char *arg,
   return commands->picked;
 }
 
-static bool compile_source_async(Procs *procs, const char *source,
-                                 const char *object) {
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -141,7 +151,7 @@ static bool compile_source_async(Procs *procs, const char *source,
   return true;
 }
 
-static bool archive_static_library(void) {
+static bool _nob_archive_static_library(void) {
   Cmd  cmd = {0};
   bool result = false;
 
@@ -154,7 +164,7 @@ static bool archive_static_library(void) {
 
   nob_cmd_append(&cmd, "ar", "rcs", OUTPUT_LIBRARY);
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_objects); ++i)
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_objects); i++)
     nob_cmd_append(&cmd, faith_proto_objects[i]);
 
   if (!nob_cmd_run(&cmd))
@@ -169,7 +179,7 @@ cleanup:
   return result;
 }
 
-static bool build(void) {
+static bool _nob_build(void) {
   Procs procs = {0};
   bool  result = false;
 
@@ -183,9 +193,9 @@ static bool build(void) {
   if (!nob_mkdir_if_not_exists(OBJECT_FOLDER))
     goto cleanup;
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_sources); ++i) {
-    if (!compile_source_async(&procs, faith_proto_sources[i],
-                              faith_proto_objects[i])) {
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_sources); i++) {
+    if (!_nob_compile_source_async(&procs, faith_proto_sources[i],
+                                   faith_proto_objects[i])) {
       goto cleanup;
     }
   }
@@ -193,7 +203,7 @@ static bool build(void) {
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
-  if (!archive_static_library())
+  if (!_nob_archive_static_library())
     goto cleanup;
 
   result = true;
@@ -223,24 +233,24 @@ int main(int argc, char **argv) {
     command_name = shift(argv, argc);
 
   Commands commands = {0};
-  commands_reset(&commands);
+  _nob_commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
               "Build the static faith protocol library")) {
-    const bool ok = build();
+    const bool ok = _nob_build();
     nob_da_free(commands);
 
     return ok ? 0 : 1;
   }
 
   if (command(command_name, &commands, "help", "", "Print this help message")) {
-    print_available_commands(commands);
+    _nob_print_available_commands(commands);
     nob_da_free(commands);
 
     return 0;
   }
 
-  print_available_commands(commands);
+  _nob_print_available_commands(commands);
   nob_log(ERROR, "Unknown command %s", command_name);
 
   nob_da_free(commands);

@@ -5,6 +5,10 @@
 
 #define _MODULE_NAME "transport/frame"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 transport_result_t frame_try_full_read(transport_conn_t *conn,
                                        faith_frame_t    *frame) {
   while (1) {

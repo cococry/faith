@@ -100,17 +100,27 @@ bool command_loc(const char *file, int line, const char *arg,
 }
 
 static const char *faith_client_sources[] = {
-    "src/client.c",
-    "src/mls.c",
+    "src/client.c",      "src/mls.c",          "src/mls_crypto.c",
+    "src/mls_epoch.c",   "src/mls_group.c",    "src/mls_session.c",
+    "src/mls_path.c",    "src/mls_proposal.c", "src/mls_tree.c",
+    "src/mls_welcome.c", "src/mls_wire.c",
 };
 
 static const char *faith_client_objects[] = {
-    OBJECT_FOLDER "client.o",
-    OBJECT_FOLDER "mls.o",
+    OBJECT_FOLDER "client.o",     OBJECT_FOLDER "mls.o",
+    OBJECT_FOLDER "mls_crypto.o", OBJECT_FOLDER "mls_epoch.o",
+    OBJECT_FOLDER "mls_group.o",  OBJECT_FOLDER "mls_session.o",
+    OBJECT_FOLDER "mls_path.o",   OBJECT_FOLDER "mls_proposal.o",
+    OBJECT_FOLDER "mls_tree.o",   OBJECT_FOLDER "mls_welcome.o",
+    OBJECT_FOLDER "mls_wire.o",
 };
 
-static bool compile_source_async(Procs *procs, const char *source,
-                                 const char *object) {
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object);
+static bool _nob_archive_static_library(void);
+
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -134,7 +144,7 @@ static bool compile_source_async(Procs *procs, const char *source,
   return true;
 }
 
-static bool archive_static_library(void) {
+static bool _nob_archive_static_library(void) {
   Cmd  cmd = {0};
   bool result = false;
 
@@ -147,7 +157,7 @@ static bool archive_static_library(void) {
 
   nob_cmd_append(&cmd, "ar", "rcs", OUTPUT_LIBRARY);
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_client_objects); ++i)
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_client_objects); i++)
     nob_cmd_append(&cmd, faith_client_objects[i]);
 
   if (!nob_cmd_run(&cmd))
@@ -195,16 +205,16 @@ bool build(void) {
   if (!nob_mkdir_if_not_exists(OBJECT_FOLDER))
     goto cleanup;
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_client_sources); ++i) {
-    if (!compile_source_async(&procs, faith_client_sources[i],
-                              faith_client_objects[i]))
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faith_client_sources); i++) {
+    if (!_nob_compile_source_async(&procs, faith_client_sources[i],
+                                   faith_client_objects[i]))
       goto cleanup;
   }
 
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
-  if (!archive_static_library())
+  if (!_nob_archive_static_library())
     goto cleanup;
 
   result = true;

@@ -17,19 +17,20 @@
 
 #define _MODULE_NAME "server/server"
 
-static const char *client_state_name(client_state_t state);
-static void        accept_clients(server_state_t *s);
-static void        handle_client_event(server_state_t *s, client_conn_t *cl,
-                                       reactor_events_t events, bool shutting_down);
+static const char *_server_client_state_name(client_state_t state);
+static void        _server_accept_clients(server_state_t *s);
+static void _server_handle_client_event(server_state_t *s, client_conn_t *cl,
+                                        reactor_events_t events,
+                                        bool             shutting_down);
 
-static void                handle_shutdown_signal(int sig);
-static int                 install_signal_handlers(void);
-static faith_status_code_t init_listener(int port);
-static void                begin_shutdown(server_state_t *s);
+static void                _server_handle_shutdown_signal(int sig);
+static int                 _server_install_signal_handlers(void);
+static faith_status_code_t _server_init_listener(int port);
+static void                _server_begin_shutdown(server_state_t *s);
 
 static volatile sig_atomic_t shutdown_requested = 0;
 
-static const char *client_state_name(client_state_t state) {
+static const char *_server_client_state_name(client_state_t state) {
   switch (state) {
 #define X(name, value)                                                         \
   case name:                                                                   \
@@ -42,7 +43,7 @@ static const char *client_state_name(client_state_t state) {
   }
 }
 
-static void accept_clients(server_state_t *s) {
+static void _server_accept_clients(server_state_t *s) {
   while (1) {
 
     struct sockaddr_storage addr;
@@ -67,8 +68,9 @@ static void accept_clients(server_state_t *s) {
   }
 }
 
-static void handle_client_event(server_state_t *s, client_conn_t *cl,
-                                reactor_events_t events, bool shutting_down) {
+static void _server_handle_client_event(server_state_t *s, client_conn_t *cl,
+                                        reactor_events_t events,
+                                        bool             shutting_down) {
   if (!s || !cl)
     return;
 
@@ -125,18 +127,18 @@ static void handle_client_event(server_state_t *s, client_conn_t *cl,
   }
 }
 
-static void handle_shutdown_signal(int sig) {
+static void _server_handle_shutdown_signal(int sig) {
   (void)sig;
   shutdown_requested = 1;
 }
 
-static int install_signal_handlers(void) {
+static int _server_install_signal_handlers(void) {
   if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
     return 1;
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
 
-  sa.sa_handler = handle_shutdown_signal;
+  sa.sa_handler = _server_handle_shutdown_signal;
   sigemptyset(&sa.sa_mask);
 
   if (sigaction(SIGINT, &sa, NULL) < 0) {
@@ -154,7 +156,7 @@ static int install_signal_handlers(void) {
   return 0;
 }
 
-static faith_status_code_t init_listener(int port) {
+static faith_status_code_t _server_init_listener(int port) {
   struct sockaddr_in servaddr;
 
   int listenfd = -1;
@@ -220,7 +222,7 @@ static faith_status_code_t init_listener(int port) {
   return listenfd;
 }
 
-static void begin_shutdown(server_state_t *s) {
+static void _server_begin_shutdown(server_state_t *s) {
   struct client_conn_t *cl = s->clients;
 
   while (cl != NULL) {
@@ -235,8 +237,11 @@ static void begin_shutdown(server_state_t *s) {
 }
 
 /*========================================== */
-/* PUBLIC API - public api - public API */
 /*==========================================*/
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t server_init(server_state_t *s, const server_config_t *cfg) {
   if (!s || !cfg)
@@ -248,7 +253,7 @@ faith_status_code_t server_init(server_state_t *s, const server_config_t *cfg) {
 
   nob_set_log_handler(faith_log_handler);
 
-  if (install_signal_handlers() != 0)
+  if (_server_install_signal_handlers() != 0)
     exit(1);
 
   faith_status_code_t _fh_result = FAITH_OK;
@@ -284,7 +289,7 @@ faith_status_code_t server_init(server_state_t *s, const server_config_t *cfg) {
   };
   _FH_CHECK_DEFER(reactor_add(&s->reactor, &s->db_source));
 
-  int listen_fd = init_listener(s->cfg.listen_port);
+  int listen_fd = _server_init_listener(s->cfg.listen_port);
 
   if (listen_fd < 0) {
     server_destroy(s);
@@ -321,7 +326,7 @@ faith_status_code_t server_loop(server_state_t *s) {
 
       _FH_CHECK_SCOPED(reactor_remove(&s->reactor, &s->listen_source));
 
-      begin_shutdown(s);
+      _server_begin_shutdown(s);
 
       shutdown_deadline_ms = faith_now_ms() + 3000;
     }
@@ -367,7 +372,7 @@ faith_status_code_t server_loop(server_state_t *s) {
     size_t n_events = 0;
     _FH_CHECK(reactor_wait(&s->reactor, timeout_ms, events, &n_events));
 
-    for (size_t i = 0; i < n_events; ++i) {
+    for (size_t i = 0; i < n_events; i++) {
       reactor_source_t *src = events[i].src;
 
       if (!src) {
@@ -382,7 +387,7 @@ faith_status_code_t server_loop(server_state_t *s) {
 
       case REACTOR_SOURCE_LISTENER:
         if (!shutting_down) {
-          accept_clients(s);
+          _server_accept_clients(s);
         }
 
         break;
@@ -393,8 +398,8 @@ faith_status_code_t server_loop(server_state_t *s) {
           continue;
         }
 
-        handle_client_event(s, (struct client_conn_t *)src->user_data,
-                            events[i].events, shutting_down);
+        _server_handle_client_event(s, (struct client_conn_t *)src->user_data,
+                                    events[i].events, shutting_down);
 
         break;
 
@@ -481,6 +486,7 @@ void server_set_client_state(server_state_t *s, struct client_conn_t *cl,
 
   if (g_verbose_logging) {
     nob_log(INFO, "[%s: client=%" PRIu64 " fd=%i] Client changed state to %s",
-            _MODULE_NAME, cl->conn.id, cl->conn.fd, client_state_name(state));
+            _MODULE_NAME, cl->conn.id, cl->conn.fd,
+            _server_client_state_name(state));
   }
 }

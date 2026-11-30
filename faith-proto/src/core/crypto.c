@@ -4,6 +4,10 @@
 
 #define _MODULE_NAME "core/crypto"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_random_bytes(uint8_t *o_buf, int num) {
   if (RAND_bytes(o_buf, num) != 1) {
     nob_log(ERROR, "Failed to generate auth_id with OpenSSL RAND_bytes()");

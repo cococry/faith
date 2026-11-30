@@ -572,12 +572,15 @@ impl Store {
         )?;
         Ok(stmt
             .query_map([], |row| {
+                let required = row.get(2)?;
+                let mls: bool = row.get(4)?;
                 Ok(Request {
                     conversation: id(row.get(0)?)?,
                     requester: id(row.get(1)?)?,
-                    required: row.get(2)?,
+                    required,
                     username: row.get(3)?,
-                    mls: row.get(4)?,
+                    flags: u8::from(required) * USERNAME_REQUIRED_FLAG
+                        | u8::from(mls) * MLS_REQUEST_FLAG,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)

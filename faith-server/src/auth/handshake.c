@@ -11,16 +11,16 @@
 
 #define _MODULE_NAME "auth/handshake"
 
-static faith_status_code_t _identity_run(faith_db_t *db, void *data);
-static void                _identity_complete(void *owner, void *data,
-                                              faith_status_code_t status);
+static faith_status_code_t _handshake_identity_run(faith_db_t *db, void *data);
+static void                _handshake_identity_complete(void *owner, void *data,
+                                                        faith_status_code_t status);
 
-static faith_status_code_t _identity_run(faith_db_t *db, void *data) {
+static faith_status_code_t _handshake_identity_run(faith_db_t *db, void *data) {
   return db_identity_resolve(db, data);
 }
 
-static void _identity_complete(void *owner, void *data,
-                               faith_status_code_t status) {
+static void _handshake_identity_complete(void *owner, void *data,
+                                         faith_status_code_t status) {
   server_state_t    *s = owner;
   db_identity_job_t *job = data;
   job->status = status;
@@ -58,6 +58,10 @@ static void _identity_complete(void *owner, void *data,
                                        : "Identity verification failed.");
   }
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t auth_handle_hello(server_state_t *s, client_conn_t *cl,
                                       const faith_envelope_t *hello_envl) {
@@ -258,7 +262,8 @@ faith_status_code_t auth_handle_challenge_response(
   /* Client passed authorization */
   /* =============================== */
 
-  if (params->username[0] || !sess || faith_now_ms() - sess->verified_at_ms >= 30000) {
+  if (params->username[0] || !sess ||
+      faith_now_ms() - sess->verified_at_ms >= 30000) {
     db_identity_job_t job = {
         .client_id = cl->conn.id,
         .auth_id = params->sender_auth_id,
@@ -412,8 +417,8 @@ faith_status_code_t auth_identity_submit(server_state_t          *s,
     return FAITH_ERR_NOMEM;
 
   *job = *request;
-  db_async_job_t task = {.run = _identity_run,
-                         .complete = _identity_complete,
+  db_async_job_t task = {.run = _handshake_identity_run,
+                         .complete = _handshake_identity_complete,
                          .destroy = free,
                          .data = job};
 

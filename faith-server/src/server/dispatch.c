@@ -14,16 +14,17 @@
 
 #define _MODULE_NAME "server/dispatch"
 
-static faith_status_code_t server_dispatch_envelope(server_state_t *s,
-                                                    client_conn_t  *cl,
-                                                    faith_frame_t  *frame);
+static faith_status_code_t
+_dispatch_server_dispatch_envelope(server_state_t *s, client_conn_t *cl,
+                                   faith_frame_t *frame);
+
+static faith_status_code_t _dispatch_server_handle_ping(server_state_t *s,
+                                                        client_conn_t  *cl,
+                                                        faith_frame_t  *frame);
 
 static faith_status_code_t
-server_handle_ping(server_state_t *s, client_conn_t *cl, faith_frame_t *frame);
-
-static faith_status_code_t server_dispatch_envelope(server_state_t *s,
-                                                    client_conn_t  *cl,
-                                                    faith_frame_t  *frame) {
+_dispatch_server_dispatch_envelope(server_state_t *s, client_conn_t *cl,
+                                   faith_frame_t *frame) {
   if (!s || !frame || !cl)
     return FAITH_ERR_INVALID;
 
@@ -79,8 +80,9 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t
-server_handle_ping(server_state_t *s, client_conn_t *cl, faith_frame_t *frame) {
+static faith_status_code_t _dispatch_server_handle_ping(server_state_t *s,
+                                                        client_conn_t  *cl,
+                                                        faith_frame_t  *frame) {
   if (!s || !cl || cl->closing || !frame)
     return FAITH_ERR_INVALID;
 
@@ -125,6 +127,10 @@ server_handle_ping(server_state_t *s, client_conn_t *cl, faith_frame_t *frame) {
   return FAITH_OK;
 }
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t server_dispatch_frame(server_state_t *s, client_conn_t *cl,
                                           faith_frame_t *frame) {
   if (!s || !cl || !frame)
@@ -138,11 +144,11 @@ faith_status_code_t server_dispatch_frame(server_state_t *s, client_conn_t *cl,
 
   switch (frame->msg_type) {
   case FAITH_MSG_PING:
-    _FH_CHECK_RETURN(server_handle_ping(s, cl, frame));
+    _FH_CHECK_RETURN(_dispatch_server_handle_ping(s, cl, frame));
     break;
 
   case FAITH_MSG_ENVL:
-    _FH_CHECK_RETURN(server_dispatch_envelope(s, cl, frame));
+    _FH_CHECK_RETURN(_dispatch_server_dispatch_envelope(s, cl, frame));
     break;
 
   default:

@@ -22,29 +22,30 @@ typedef struct {
   uint8_t                     payload[];
 } mls_job_t;
 
-static bool                _command(faith_db_t *db, const char *sql);
-static faith_status_code_t _row(PGresult *res);
-static faith_status_code_t _enqueue(faith_db_t *db, mls_job_t *job,
-                                    const char *auth, const char *device);
-static faith_status_code_t _offer(faith_db_t *db, mls_job_t *job,
-                                  const char *owner, const char *creator);
-static faith_status_code_t _broadcast(faith_db_t *db, mls_job_t *job);
-static faith_status_code_t _welcome(faith_db_t *db, mls_job_t *job);
-static faith_status_code_t _resolve(faith_db_t *db, mls_job_t *job,
-                                    faith_mls_change_t *change);
-static faith_status_code_t _change(faith_db_t *db, mls_job_t *job,
-                                   const faith_mls_change_t *change,
-                                   bool                      apply);
-static faith_status_code_t _proposal(faith_db_t *db, mls_job_t *job);
-static faith_status_code_t _commit(faith_db_t *db, mls_job_t *job);
-static faith_status_code_t _restore(faith_db_t *db, mls_job_t *job,
-                                    const char *commit, size_t size);
-static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
-                                  const PGresult *conversation);
-static faith_status_code_t _run(faith_db_t *db, void *data);
-static void _complete(void *owner, void *data, faith_status_code_t status);
+static bool                _mls_command(faith_db_t *db, const char *sql);
+static faith_status_code_t _mls_row(PGresult *res);
+static faith_status_code_t _mls_enqueue(faith_db_t *db, mls_job_t *job,
+                                        const char *auth, const char *device);
+static faith_status_code_t _mls_offer(faith_db_t *db, mls_job_t *job,
+                                      const char *owner, const char *creator);
+static faith_status_code_t _mls_broadcast(faith_db_t *db, mls_job_t *job);
+static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job);
+static faith_status_code_t _mls_resolve(faith_db_t *db, mls_job_t *job,
+                                        faith_mls_change_t *change);
+static faith_status_code_t _mls_change(faith_db_t *db, mls_job_t *job,
+                                       const faith_mls_change_t *change,
+                                       bool                      apply);
+static faith_status_code_t _mls_proposal(faith_db_t *db, mls_job_t *job);
+static faith_status_code_t _mls_commit(faith_db_t *db, mls_job_t *job,
+                                       bool is_creator);
+static faith_status_code_t _mls_restore(faith_db_t *db, mls_job_t *job,
+                                        const char *commit, size_t size);
+static faith_status_code_t _mls_route(faith_db_t *db, mls_job_t *job,
+                                      const PGresult *conversation);
+static faith_status_code_t _mls_run(faith_db_t *db, void *data);
+static void _mls_complete(void *owner, void *data, faith_status_code_t status);
 
-static bool _command(faith_db_t *db, const char *sql) {
+static bool _mls_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
   bool      ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
@@ -52,15 +53,15 @@ static bool _command(faith_db_t *db, const char *sql) {
   return ok;
 }
 
-static faith_status_code_t _row(PGresult *res) {
+static faith_status_code_t _mls_row(PGresult *res) {
   if (!res || PQresultStatus(res) != PGRES_TUPLES_OK)
     return FAITH_ERR_IO;
 
   return PQntuples(res) == 1 ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
 }
 
-static faith_status_code_t _enqueue(faith_db_t *db, mls_job_t *job,
-                                    const char *auth, const char *device) {
+static faith_status_code_t _mls_enqueue(faith_db_t *db, mls_job_t *job,
+                                        const char *auth, const char *device) {
   if (job->event_count == FAITH_MLS_PROPOSALS_MAX + 1)
     return FAITH_ERR_OVERFLOW;
 
@@ -76,8 +77,8 @@ static faith_status_code_t _enqueue(faith_db_t *db, mls_job_t *job,
   return db_events_repo_execute(db, event);
 }
 
-static faith_status_code_t _offer(faith_db_t *db, mls_job_t *job,
-                                  const char *owner, const char *creator) {
+static faith_status_code_t _mls_offer(faith_db_t *db, mls_job_t *job,
+                                      const char *owner, const char *creator) {
   char expires[21];
   snprintf(expires, sizeof(expires), "%" PRIu64, job->expires_at);
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
@@ -98,11 +99,11 @@ static faith_status_code_t _offer(faith_db_t *db, mls_job_t *job,
         "$3 "
         "ON CONFLICT DO NOTHING RETURNING package_ref",
       5, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
   if (rc == FAITH_OK)
-    return _enqueue(db, job, owner, creator);
+    return _mls_enqueue(db, job, owner, creator);
 
   if (rc != FAITH_ERR_UNAUTHORIZED)
     return rc;
@@ -115,13 +116,13 @@ static faith_status_code_t _offer(faith_db_t *db, mls_job_t *job,
       "AND r.accepted IS TRUE AND NOT r.removed AND r.mls_accepting_device = "
       "$3",
       4, NULL, values, lengths, formats, 1);
-  rc = _row(res);
+  rc = _mls_row(res);
   PQclear(res);
 
   return rc;
 }
 
-static faith_status_code_t _broadcast(faith_db_t *db, mls_job_t *job) {
+static faith_status_code_t _mls_broadcast(faith_db_t *db, mls_job_t *job) {
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes};
   const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE};
   const int   formats[] = {1};
@@ -142,7 +143,7 @@ static faith_status_code_t _broadcast(faith_db_t *db, mls_job_t *job) {
     rc = FAITH_OK;
 
     for (int i = 0; i < PQntuples(res) && rc == FAITH_OK; i++)
-      rc = _enqueue(db, job, PQgetvalue(res, i, 0), PQgetvalue(res, i, 1));
+      rc = _mls_enqueue(db, job, PQgetvalue(res, i, 0), PQgetvalue(res, i, 1));
   }
 
   PQclear(res);
@@ -150,7 +151,7 @@ static faith_status_code_t _broadcast(faith_db_t *db, mls_job_t *job) {
   return rc;
 }
 
-static faith_status_code_t _welcome(faith_db_t *db, mls_job_t *job) {
+static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job) {
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
                           NULL, (const char *)job->wrapper.message};
   const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE,
@@ -174,10 +175,10 @@ static faith_status_code_t _welcome(faith_db_t *db, mls_job_t *job) {
         "AND d.device_id = m.device_id AND d.revoke_at IS NULL RETURNING "
         "m.recipient_id, m.device_id",
         3, NULL, values, lengths, formats, 1);
-    faith_status_code_t rc = _row(res);
+    faith_status_code_t rc = _mls_row(res);
 
     if (rc == FAITH_OK)
-      rc = _enqueue(db, job, PQgetvalue(res, 0, 0), PQgetvalue(res, 0, 1));
+      rc = _mls_enqueue(db, job, PQgetvalue(res, 0, 0), PQgetvalue(res, 0, 1));
     else if (rc == FAITH_ERR_UNAUTHORIZED) {
       PQclear(res);
       res = PQexecParams(
@@ -185,7 +186,7 @@ static faith_status_code_t _welcome(faith_db_t *db, mls_job_t *job) {
           "SELECT 1 FROM mls_admissions WHERE conversation_id = $1 "
           "AND package_ref = $2 AND leaf_index IS NOT NULL AND welcome = $3",
           3, NULL, values, lengths, formats, 1);
-      rc = _row(res);
+      rc = _mls_row(res);
     }
 
     PQclear(res);
@@ -197,8 +198,8 @@ static faith_status_code_t _welcome(faith_db_t *db, mls_job_t *job) {
   return FAITH_OK;
 }
 
-static faith_status_code_t _resolve(faith_db_t *db, mls_job_t *job,
-                                    faith_mls_change_t *change) {
+static faith_status_code_t _mls_resolve(faith_db_t *db, mls_job_t *job,
+                                        faith_mls_change_t *change) {
   char epoch[21];
   snprintf(epoch, sizeof(epoch), "%" PRIu64, job->delivery.epoch);
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
@@ -208,21 +209,22 @@ static faith_status_code_t _resolve(faith_db_t *db, mls_job_t *job,
   const int   formats[] = {1, 1, 0};
   PGresult   *res = PQexecParams(
       db->conn,
-      "SELECT package_ref, removed_leaf FROM mls_proposals "
+      "SELECT package_ref, removed_leaf, updated_leaf FROM mls_proposals "
         "WHERE conversation_id = $1 AND proposal_ref = $2 AND epoch = $3 "
-        "UNION SELECT package_ref, NULL FROM mls_admissions "
+        "UNION SELECT package_ref, NULL, NULL FROM mls_admissions "
         "WHERE conversation_id = $1 AND proposal_ref = $2 AND $3::bigint = 0",
       3, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
 
   if (rc == FAITH_OK) {
-    if (PQgetisnull(res, 0, 0)) {
-      change->kind = FAITH_MLS_REMOVE;
-      change->leaf =
-          (uint32_t)faith_read_u64_be((const uint8_t *)PQgetvalue(res, 0, 1));
-    } else {
+    if (!PQgetisnull(res, 0, 0)) {
       change->kind = FAITH_MLS_ADD;
       memcpy(change->ref, PQgetvalue(res, 0, 0), sizeof(change->ref));
+    } else {
+      const int column = PQgetisnull(res, 0, 1) ? 2 : 1;
+      change->kind = column == 1 ? FAITH_MLS_REMOVE : FAITH_MLS_UPDATE;
+      change->leaf = (uint32_t)faith_read_u64_be(
+          (const uint8_t *)PQgetvalue(res, 0, column));
     }
   }
 
@@ -231,9 +233,13 @@ static faith_status_code_t _resolve(faith_db_t *db, mls_job_t *job,
   return rc;
 }
 
-static faith_status_code_t _change(faith_db_t *db, mls_job_t *job,
-                                   const faith_mls_change_t *change,
-                                   bool                      apply) {
+static faith_status_code_t _mls_change(faith_db_t *db, mls_job_t *job,
+                                       const faith_mls_change_t *change,
+                                       bool                      apply) {
+  if (change->kind == FAITH_MLS_UPDATE)
+    return change->leaf <= FAITH_MLS_PROPOSALS_MAX ? FAITH_OK
+                                                   : FAITH_ERR_INVALID;
+
   if (change->kind == FAITH_MLS_REMOVE) {
     if (!change->leaf || change->leaf > FAITH_MLS_PROPOSALS_MAX)
       return FAITH_ERR_UNAUTHORIZED;
@@ -251,7 +257,7 @@ static faith_status_code_t _change(faith_db_t *db, mls_job_t *job,
                 : "SELECT 1 FROM mls_admissions WHERE conversation_id = $1 AND "
                   "leaf_index = $2",
         2, NULL, values, lengths, formats, 1);
-    faith_status_code_t rc = _row(res);
+    faith_status_code_t rc = _mls_row(res);
     PQclear(res);
 
     return rc;
@@ -283,66 +289,83 @@ static faith_status_code_t _change(faith_db_t *db, mls_job_t *job,
               "TRUE AND NOT r.removed "
               "AND r.mls_accepting_device = m.device_id AND d.revoke_at IS NULL",
       2, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
   return rc;
 }
 
-static faith_status_code_t _proposal(faith_db_t *db, mls_job_t *job) {
+static faith_status_code_t _mls_proposal(faith_db_t *db, mls_job_t *job) {
   const faith_mls_change_t *change = &job->delivery.changes[0];
-  _FH_CHECK_RETURN(_change(db, job, change, false));
+  _FH_CHECK_RETURN(_mls_change(db, job, change, false));
 
   char epoch[21], leaf[11];
   snprintf(epoch, sizeof(epoch), "%" PRIu64, job->delivery.epoch);
   snprintf(leaf, sizeof(leaf), "%" PRIu32, change->leaf);
   const char *values[] = {
-      (const char *)job->wrapper.conversation_id.bytes, epoch,
+      (const char *)job->wrapper.conversation_id.bytes,
+      epoch,
       (const char *)job->delivery.proposal_ref,
       change->kind == FAITH_MLS_ADD ? (const char *)change->ref : NULL,
-      change->kind == FAITH_MLS_REMOVE ? leaf : NULL};
-  const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, 0,
-                         FAITH_MLS_KEYPACKAGE_REF_SIZE,
-                         FAITH_MLS_KEYPACKAGE_REF_SIZE, 0};
-  const int formats[] = {1, 0, 1, 1, 0};
+      change->kind == FAITH_MLS_REMOVE ? leaf : NULL,
+      change->kind == FAITH_MLS_UPDATE ? leaf : NULL};
+  const int lengths[] = {
+      FAITH_CONVERSATION_ID_SIZE,    0, FAITH_MLS_KEYPACKAGE_REF_SIZE,
+      FAITH_MLS_KEYPACKAGE_REF_SIZE, 0, 0};
+  const int formats[] = {1, 0, 1, 1, 0, 0};
   PGresult *res = PQexecParams(
       db->conn,
       "INSERT INTO mls_proposals (conversation_id, epoch, proposal_ref, "
-      "package_ref, removed_leaf) "
-      "VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING 1",
-      5, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+      "package_ref, removed_leaf, updated_leaf) "
+      "VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING 1",
+      6, NULL, values, lengths, formats, 1);
+  faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
   if (rc == FAITH_ERR_UNAUTHORIZED)
     return FAITH_OK;
 
-  return rc == FAITH_OK ? _broadcast(db, job) : rc;
+  return rc == FAITH_OK ? _mls_broadcast(db, job) : rc;
 }
 
-static faith_status_code_t _commit(faith_db_t *db, mls_job_t *job) {
+static faith_status_code_t _mls_commit(faith_db_t *db, mls_job_t *job,
+                                       bool is_creator) {
+  uint32_t affected = 0;
+
   for (size_t i = 0; i < job->delivery.count; i++) {
     faith_mls_change_t *change = &job->delivery.changes[i];
 
     if (change->kind == FAITH_MLS_PROPOSAL_REFERENCE)
-      _FH_CHECK_RETURN(_resolve(db, job, change));
+      _FH_CHECK_RETURN(_mls_resolve(db, job, change));
 
-    if (change->kind == FAITH_MLS_REMOVE && !job->delivery.has_path)
-      return FAITH_ERR_INVALID;
+    if (!is_creator && change->kind != FAITH_MLS_UPDATE)
+      return FAITH_ERR_UNAUTHORIZED;
 
-    _FH_CHECK_RETURN(_change(db, job, change, false));
+    if (change->kind == FAITH_MLS_REMOVE || change->kind == FAITH_MLS_UPDATE) {
+      if (!job->delivery.has_path || change->leaf > FAITH_MLS_PROPOSALS_MAX ||
+          change->leaf == job->delivery.sender_leaf)
+        return FAITH_ERR_INVALID;
+
+      uint32_t bit = UINT32_C(1) << change->leaf;
+      if (affected & bit)
+        return FAITH_ERR_INVALID;
+
+      affected |= bit;
+    }
+
+    _FH_CHECK_RETURN(_mls_change(db, job, change, false));
   }
 
-  /* send the commit to the old roster, then change who gets the next epoch */
-  _FH_CHECK_RETURN(_broadcast(db, job));
+  /* send the Commit to the old roster before changing the next roster */
+  _FH_CHECK_RETURN(_mls_broadcast(db, job));
 
   for (size_t i = 0; i < job->delivery.count; i++)
     if (job->delivery.changes[i].kind == FAITH_MLS_REMOVE)
-      _FH_CHECK_RETURN(_change(db, job, &job->delivery.changes[i], true));
+      _FH_CHECK_RETURN(_mls_change(db, job, &job->delivery.changes[i], true));
 
   for (size_t i = 0; i < job->delivery.count; i++)
     if (job->delivery.changes[i].kind == FAITH_MLS_ADD)
-      _FH_CHECK_RETURN(_change(db, job, &job->delivery.changes[i], true));
+      _FH_CHECK_RETURN(_mls_change(db, job, &job->delivery.changes[i], true));
 
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
                           (const char *)job->wrapper.message};
@@ -356,14 +379,14 @@ static faith_status_code_t _commit(faith_db_t *db, mls_job_t *job) {
         "$2 "
         "WHERE conversation_id = $1 RETURNING 1",
       2, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
   return rc;
 }
 
-static faith_status_code_t _restore(faith_db_t *db, mls_job_t *job,
-                                    const char *commit, size_t size) {
+static faith_status_code_t _mls_restore(faith_db_t *db, mls_job_t *job,
+                                        const char *commit, size_t size) {
   faith_mls_message_wrapper_t wrapper = {.conversation_id =
                                              job->wrapper.conversation_id,
                                          .message = (const uint8_t *)commit,
@@ -372,8 +395,7 @@ static faith_status_code_t _restore(faith_db_t *db, mls_job_t *job,
   _FH_CHECK_RETURN(
       faith_mls_delivery_decode(&wrapper, FAITH_COMMAND_MLS_COMMIT, &old));
 
-  /* old rows remember the commit but only its proposal order tells us the leaf
-   * indices */
+  /* old rows remember the Commit, and proposal order identifies each leaf */
   for (size_t i = 0; i < old.count; i++) {
     char leaf[11];
     snprintf(leaf, sizeof(leaf), "%zu", i + 1);
@@ -390,7 +412,7 @@ static faith_status_code_t _restore(faith_db_t *db, mls_job_t *job,
                                                      "AND (CASE WHEN $4::boolean THEN proposal_ref "
                                                      "ELSE package_ref END) = $2 RETURNING 1",
                                            4, NULL, values, lengths, formats, 1);
-    faith_status_code_t rc = _row(res);
+    faith_status_code_t rc = _mls_row(res);
     PQclear(res);
 
     if (rc != FAITH_OK)
@@ -405,14 +427,14 @@ static faith_status_code_t _restore(faith_db_t *db, mls_job_t *job,
                                                    "mls_last_commit = mls_initial_commit "
                                                    "WHERE conversation_id = $1 RETURNING 1",
                                          1, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
   return rc;
 }
 
-static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
-                                  const PGresult *conversation) {
+static faith_status_code_t _mls_route(faith_db_t *db, mls_job_t *job,
+                                      const PGresult *conversation) {
   const char *owner = PQgetvalue(conversation, 0, 0);
   const char *creator = PQgetvalue(conversation, 0, 1);
   bool is_creator = !memcmp(owner, job->auth.bytes, FAITH_AUTH_ID_SIZE) &&
@@ -423,9 +445,9 @@ static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
 
   if (!epoch && !PQgetisnull(conversation, 0, 4)) {
     commit_column = 4;
-    _FH_CHECK_RETURN(_restore(db, job,
-                              PQgetvalue(conversation, 0, commit_column),
-                              PQgetlength(conversation, 0, commit_column)));
+    _FH_CHECK_RETURN(_mls_restore(db, job,
+                                  PQgetvalue(conversation, 0, commit_column),
+                                  PQgetlength(conversation, 0, commit_column)));
     epoch = 1;
   }
 
@@ -433,27 +455,23 @@ static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
     if (!PQgetvalue(conversation, 0, 5)[0])
       return FAITH_ERR_UNAUTHORIZED;
 
-    return _offer(db, job, owner, creator);
+    return _mls_offer(db, job, owner, creator);
   }
 
   bool handshake = job->type == FAITH_COMMAND_MLS_PROPOSAL ||
                    job->type == FAITH_COMMAND_MLS_COMMIT;
 
-  if (handshake && (!is_creator || job->delivery.sender_leaf != 0))
-    return FAITH_ERR_UNAUTHORIZED;
-
   if (job->type == FAITH_COMMAND_MLS_WELCOME)
-    return epoch && is_creator ? _welcome(db, job) : FAITH_ERR_UNAUTHORIZED;
+    return epoch && is_creator ? _mls_welcome(db, job) : FAITH_ERR_UNAUTHORIZED;
 
-  if (job->type == FAITH_COMMAND_MLS_COMMIT && epoch &&
-      job->delivery.epoch == epoch - 1 &&
-      (size_t)PQgetlength(conversation, 0, commit_column) ==
-          job->wrapper.message_size &&
-      !memcmp(PQgetvalue(conversation, 0, commit_column), job->wrapper.message,
-              job->wrapper.message_size))
-    return FAITH_OK;
+  const bool retry = job->type == FAITH_COMMAND_MLS_COMMIT && epoch &&
+                     job->delivery.epoch == epoch - 1 &&
+                     (size_t)PQgetlength(conversation, 0, commit_column) ==
+                         job->wrapper.message_size &&
+                     !memcmp(PQgetvalue(conversation, 0, commit_column),
+                             job->wrapper.message, job->wrapper.message_size);
 
-  if (job->delivery.epoch != epoch || (!handshake && !epoch))
+  if (!retry && (job->delivery.epoch != epoch || (!handshake && !epoch)))
     return FAITH_ERR_UNAUTHORIZED;
 
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
@@ -472,7 +490,7 @@ static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
         "recipient_id = $2 "
         "AND device_id = $3 AND welcome IS NOT NULL)",
       3, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
 
   if (rc == FAITH_OK) {
     bool     ready = PQgetvalue(res, 0, 0)[0] != 0;
@@ -482,8 +500,8 @@ static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
             ? 0
             : faith_read_u64_be((const uint8_t *)PQgetvalue(res, 0, 1));
 
-    if (!ready || !member ||
-        (job->type == FAITH_COMMAND_MLS_GROUP_INFO &&
+    if ((!ready && !retry) || !member ||
+        ((handshake || job->type == FAITH_COMMAND_MLS_GROUP_INFO) &&
          job->delivery.sender_leaf != leaf))
       rc = FAITH_ERR_UNAUTHORIZED;
   }
@@ -491,19 +509,27 @@ static faith_status_code_t _route(faith_db_t *db, mls_job_t *job,
   PQclear(res);
   _FH_CHECK_RETURN(rc);
 
-  if (job->type == FAITH_COMMAND_MLS_PROPOSAL)
-    return _proposal(db, job);
+  if (retry)
+    return FAITH_OK;
+
+  if (job->type == FAITH_COMMAND_MLS_PROPOSAL) {
+    if (!is_creator && job->delivery.changes[0].kind != FAITH_MLS_UPDATE)
+      return FAITH_ERR_UNAUTHORIZED;
+
+    return _mls_proposal(db, job);
+  }
 
   if (job->type == FAITH_COMMAND_MLS_COMMIT)
-    return epoch == INT64_MAX ? FAITH_ERR_OVERFLOW : _commit(db, job);
+    return epoch == INT64_MAX ? FAITH_ERR_OVERFLOW
+                              : _mls_commit(db, job, is_creator);
 
-  return _broadcast(db, job);
+  return _mls_broadcast(db, job);
 }
 
-static faith_status_code_t _run(faith_db_t *db, void *data) {
+static faith_status_code_t _mls_run(faith_db_t *db, void *data) {
   mls_job_t *job = data;
 
-  if (!_command(db, "BEGIN"))
+  if (!_mls_command(db, "BEGIN"))
     return FAITH_ERR_IO;
 
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
@@ -523,22 +549,22 @@ static faith_status_code_t _run(faith_db_t *db, void *data) {
         "AND EXISTS (SELECT 1 FROM devices WHERE auth_id = $2 AND device_id = $3 "
         "AND revoke_at IS NULL) FOR UPDATE",
       3, NULL, values, lengths, formats, 1);
-  faith_status_code_t rc = _row(res);
+  faith_status_code_t rc = _mls_row(res);
 
   if (rc == FAITH_OK)
-    rc = _route(db, job, res);
+    rc = _mls_route(db, job, res);
 
   PQclear(res);
 
-  if (rc == FAITH_OK && _command(db, "COMMIT"))
+  if (rc == FAITH_OK && _mls_command(db, "COMMIT"))
     return FAITH_OK;
 
-  _command(db, "ROLLBACK");
+  _mls_command(db, "ROLLBACK");
 
   return rc == FAITH_OK ? FAITH_ERR_IO : rc;
 }
 
-static void _complete(void *owner, void *data, faith_status_code_t status) {
+static void _mls_complete(void *owner, void *data, faith_status_code_t status) {
   server_state_t *s = owner;
   mls_job_t      *job = data;
 
@@ -564,6 +590,10 @@ static void _complete(void *owner, void *data, faith_status_code_t status) {
       status == FAITH_OK ? FAITH_COMMAND_RESULT_ACCEPTED
                          : FAITH_COMMAND_RESULT_REJECTED);
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t command_handle_mls(server_state_t *s, client_conn_t *cl,
                                        const faith_envl_cts_command_t *cmd) {
@@ -598,7 +628,9 @@ faith_status_code_t command_handle_mls(server_state_t *s, client_conn_t *cl,
   } else {
     _FH_CHECK_RETURN(faith_mls_delivery_decode(&wrapper, cmd->type, &delivery));
 
-    if (delivery.has_path &&
+    const bool update = cmd->type == FAITH_COMMAND_MLS_PROPOSAL &&
+                        delivery.changes[0].kind == FAITH_MLS_UPDATE;
+    if ((delivery.has_path || update) &&
         (memcmp(delivery.path_auth.bytes, cl->ident.auth_id.bytes,
                 FAITH_AUTH_ID_SIZE) ||
          memcmp(delivery.path_device.bytes, cl->ident.device_id.bytes,
@@ -644,7 +676,7 @@ faith_status_code_t command_handle_mls(server_state_t *s, client_conn_t *cl,
   job->event_type = event_type;
   job->payload_size = cmd->payload_size;
   db_async_job_t task = {
-      .run = _run, .complete = _complete, .destroy = free, .data = job};
+      .run = _mls_run, .complete = _mls_complete, .destroy = free, .data = job};
   faith_status_code_t rc = db_async_submit(&s->db_pool, &task);
 
   if (rc != FAITH_OK)

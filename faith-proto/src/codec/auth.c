@@ -1,5 +1,9 @@
 #include "codec/auth.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 bool faith_client_id_equal(faith_auth_id_t a, faith_auth_id_t b) {
   return memcmp(a.bytes, b.bytes, 16) == 0;
 }

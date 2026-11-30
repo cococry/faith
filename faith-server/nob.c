@@ -151,8 +151,11 @@ static const char *faithd_objects[] = {
     BUILD_FOLDER "obj/faithd.o",
 };
 
-static bool compile_source_async(Procs *procs, const char *source,
-                                 const char *object) {
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object);
+
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -197,8 +200,9 @@ bool build(void) {
   if (!nob_mkdir_if_not_exists(BUILD_FOLDER "obj"))
     goto cleanup;
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_sources); ++i) {
-    if (!compile_source_async(&procs, faithd_sources[i], faithd_objects[i]))
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_sources); i++) {
+    if (!_nob_compile_source_async(&procs, faithd_sources[i],
+                                   faithd_objects[i]))
       goto cleanup;
   }
 
@@ -208,7 +212,7 @@ bool build(void) {
   nob_cc(&cmd);
   nob_cc_output(&cmd, BUILD_FOLDER "faith-server");
 
-  for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_objects); ++i)
+  for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_objects); i++)
     nob_cmd_append(&cmd, faithd_objects[i]);
 
   nob_cmd_append(&cmd, FAITH_PROTO_LIBRARY, "-lssl", "-lcrypto", "-lpq",

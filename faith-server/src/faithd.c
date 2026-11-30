@@ -8,7 +8,10 @@ enum { OPTIONS_NORMAL, OPTIONS_INVALID, JUST_PRINT_PRINT_HELP };
 
 static int listen_port = 4433;
 
-static void print_usage(const char *prog) {
+static void _faithd_print_usage(const char *prog);
+static int  _faithd_parse_args(int argc, char **argv);
+
+static void _faithd_print_usage(const char *prog) {
   printf("Usage: %s [options]\n"
          "\n"
          "Options:\n"
@@ -18,7 +21,7 @@ static void print_usage(const char *prog) {
          prog);
 }
 
-static int parse_args(int argc, char **argv) {
+static int _faithd_parse_args(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
 
@@ -46,13 +49,13 @@ static int parse_args(int argc, char **argv) {
     }
 
     if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
-      print_usage(argv[0]);
+      _faithd_print_usage(argv[0]);
 
       return JUST_PRINT_PRINT_HELP;
     }
 
     fprintf(stderr, "Unknown option: %s\n\n", arg);
-    print_usage(argv[0]);
+    _faithd_print_usage(argv[0]);
 
     return OPTIONS_INVALID;
   }
@@ -60,9 +63,13 @@ static int parse_args(int argc, char **argv) {
   return OPTIONS_NORMAL;
 }
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 int main(int argc, char **argv) {
 
-  int options = parse_args(argc, argv);
+  int options = _faithd_parse_args(argc, argv);
 
   if (options != OPTIONS_NORMAL) {
     return options == JUST_PRINT_PRINT_HELP ? EXIT_SUCCESS : EXIT_FAILURE;

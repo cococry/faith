@@ -12,6 +12,10 @@
 
 #define _MODULE_NAME "server/client_io"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t server_queue_frame(server_state_t *s, client_conn_t *cl,
                                        const faith_frame_t *frame) {
   if (!cl || cl->closing || !s || !frame ||

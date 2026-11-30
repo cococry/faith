@@ -7,6 +7,10 @@
 
 #define _MODULE_NAME "server/sess_registry"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t
 sess_registry_get_user_from_auth_id(sess_registry_state_t  *rt,
                                     const faith_auth_id_t  *auth_id,
@@ -191,11 +195,11 @@ faith_status_code_t sess_registry_destroy(sess_registry_state_t *rt) {
 
   ptrdiff_t user_count = hmlen(rt->active_users);
 
-  for (ptrdiff_t i = 0; i < user_count; ++i) {
+  for (ptrdiff_t i = 0; i < user_count; i++) {
     client_session_device_t *devices = rt->active_users[i].value;
     ptrdiff_t                device_count = hmlen(devices);
 
-    for (ptrdiff_t j = 0; j < device_count; ++j) {
+    for (ptrdiff_t j = 0; j < device_count; j++) {
       device_event_inbox_destroy(&devices[j].value->inbox);
       free(devices[j].value);
       devices[j].value = NULL;

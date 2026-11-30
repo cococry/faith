@@ -2,6 +2,10 @@
 
 #include "codec/helpers.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_gen_sign_buf_hello_handshake(
     uint8_t *out_buf, size_t *out_size, size_t buf_cap_in_bytes,
     const faith_signature_hello_handshake_t *in) {
@@ -74,27 +78,30 @@ faith_status_code_t faith_gen_sign_buf_device_link_response(
 }
 
 void faith_gen_sign_buf_conversation_response(
-    uint8_t out[FAITH_SIGNATURE_CONVERSATION_RESPONSE_SIZE],
-    const uint8_t response[FAITH_CONVERSATION_RESPONSE_SIZE],
+    uint8_t                out[FAITH_SIGNATURE_CONVERSATION_RESPONSE_SIZE],
+    const uint8_t          response[FAITH_CONVERSATION_RESPONSE_SIZE],
     const faith_auth_id_t *recipient, const faith_device_id_t *device) {
   const size_t domain_size = sizeof(FAITH_CONVERSATION_RESPONSE_DOMAIN) - 1;
   memcpy(out, FAITH_CONVERSATION_RESPONSE_DOMAIN, domain_size);
   memcpy(out + domain_size, response, FAITH_CONVERSATION_RESPONSE_SIZE);
-  memcpy(out + domain_size + FAITH_CONVERSATION_RESPONSE_SIZE,
-         recipient->bytes, FAITH_AUTH_ID_SIZE);
-  memcpy(out + domain_size + FAITH_CONVERSATION_RESPONSE_SIZE + FAITH_AUTH_ID_SIZE,
+  memcpy(out + domain_size + FAITH_CONVERSATION_RESPONSE_SIZE, recipient->bytes,
+         FAITH_AUTH_ID_SIZE);
+  memcpy(out + domain_size + FAITH_CONVERSATION_RESPONSE_SIZE +
+             FAITH_AUTH_ID_SIZE,
          device->bytes, FAITH_DEVICE_ID_SIZE);
 }
 
 void faith_gen_sign_buf_conversation_policy_response(
-    uint8_t out[FAITH_SIGNATURE_CONVERSATION_POLICY_RESPONSE_SIZE],
+    uint8_t       out[FAITH_SIGNATURE_CONVERSATION_POLICY_RESPONSE_SIZE],
     const uint8_t response[FAITH_CONVERSATION_POLICY_RESPONSE_SIZE],
     const faith_auth_id_t *recipient, const faith_device_id_t *device) {
-  const size_t domain_size = sizeof(FAITH_CONVERSATION_POLICY_RESPONSE_DOMAIN) - 1;
+  const size_t domain_size =
+      sizeof(FAITH_CONVERSATION_POLICY_RESPONSE_DOMAIN) - 1;
   memcpy(out, FAITH_CONVERSATION_POLICY_RESPONSE_DOMAIN, domain_size);
   memcpy(out + domain_size, response, FAITH_CONVERSATION_POLICY_RESPONSE_SIZE);
   memcpy(out + domain_size + FAITH_CONVERSATION_POLICY_RESPONSE_SIZE,
          recipient->bytes, FAITH_AUTH_ID_SIZE);
-  memcpy(out + domain_size + FAITH_CONVERSATION_POLICY_RESPONSE_SIZE + FAITH_AUTH_ID_SIZE,
+  memcpy(out + domain_size + FAITH_CONVERSATION_POLICY_RESPONSE_SIZE +
+             FAITH_AUTH_ID_SIZE,
          device->bytes, FAITH_DEVICE_ID_SIZE);
 }

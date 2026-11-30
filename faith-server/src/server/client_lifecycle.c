@@ -8,6 +8,10 @@
 
 #define _MODULE_NAME "server/client_lifecycle"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t server_client_adopt_fd(server_state_t *s, int client_fd) {
 
   struct client_conn_t *cl = calloc(1, sizeof(*cl));

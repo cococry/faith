@@ -164,7 +164,8 @@
     (offset) += _fh_view_length;                                               \
   } while (0)
 
-#define FAITH_DECODE_MLS_VECTOR_RETURN(payload, capacity, offset, view, length)\
+#define FAITH_DECODE_MLS_VECTOR_RETURN(payload, capacity, offset, view,        \
+                                       length)                                 \
   do {                                                                         \
     uint8_t _fh_vector_first;                                                  \
     FAITH_DECODE_RETURN(payload, capacity, offset, &_fh_vector_first, 1);      \
@@ -176,7 +177,8 @@
                                                                                \
     case 1:                                                                    \
       (offset)--;                                                              \
-      FAITH_DECODE_U16_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      FAITH_DECODE_U16_BE_RETURN(payload, capacity, offset,                    \
+                                 _fh_vector_length);                           \
       _fh_vector_length &= 0x3fff;                                             \
                                                                                \
       if (_fh_vector_length < 64)                                              \
@@ -186,7 +188,8 @@
                                                                                \
     case 2:                                                                    \
       (offset)--;                                                              \
-      FAITH_DECODE_U32_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      FAITH_DECODE_U32_BE_RETURN(payload, capacity, offset,                    \
+                                 _fh_vector_length);                           \
       _fh_vector_length &= 0x3fffffff;                                         \
                                                                                \
       if (_fh_vector_length < 16384)                                           \
@@ -458,9 +461,13 @@
   } while (0)
 
 faith_status_code_t faith_write_u16_be(uint8_t *out_buf, uint16_t val);
+
 faith_status_code_t faith_write_u32_be(uint8_t *out_buf, uint32_t val);
+
 faith_status_code_t faith_write_u64_be(uint8_t *out_buf, uint64_t val);
 
 uint16_t faith_read_u16_be(const uint8_t *p);
+
 uint32_t faith_read_u32_be(const uint8_t *p);
+
 uint64_t faith_read_u64_be(const uint8_t *p);

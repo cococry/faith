@@ -2,6 +2,10 @@
 
 #include "codec/helpers.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_encode_cmd_create_conversation(
     uint8_t *out_buf, faith_body_size_t *out_size, size_t buf_cap_in_bytes,
     const faith_cmd_create_converstation_t *in) {

@@ -15,9 +15,6 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-mod mls_wire;
-pub use mls_wire::{MlsApplication, MlsApplicationStub, MlsProposalKind, MlsStub, MlsStubChange};
-
 pub const GROUP_PACKET_EVENT: u32 = sys::FAITH_EVENT_GROUP_PACKET;
 
 pub const MLS_REQUEST_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_MLS as u8;
@@ -371,7 +368,23 @@ impl Event {
             return None;
         }
 
-        let kind = [
+        let kind = self.mls_command_kind()?;
+        Some((
+            kind,
+            self.value1 == u64::from(sys::FAITH_COMMAND_RESULT_ACCEPTED),
+        ))
+    }
+
+    pub fn mls_command_failure(&self) -> Option<MlsMessageKind> {
+        if self.kind != EventKind::CommandFailed {
+            return None;
+        }
+
+        self.mls_command_kind()
+    }
+
+    fn mls_command_kind(&self) -> Option<MlsMessageKind> {
+        [
             MlsMessageKind::KeyPackage,
             MlsMessageKind::Proposal,
             MlsMessageKind::Commit,
@@ -380,11 +393,7 @@ impl Event {
             MlsMessageKind::GroupInfo,
         ]
         .into_iter()
-        .find(|kind| u64::from(kind.command()) == self.value0)?;
-        Some((
-            kind,
-            self.value1 == u64::from(sys::FAITH_COMMAND_RESULT_ACCEPTED),
-        ))
+        .find(|kind| u64::from(kind.command()) == self.value0)
     }
 
     pub fn group_result(&self) -> Option<bool> {
@@ -407,6 +416,14 @@ impl Client {
     }
 
     pub fn new_with_username(config: Config, username: Option<&str>) -> Result<Self> {
+        Self::new_with_options(config, username, false)
+    }
+
+    pub fn new_with_options(
+        config: Config,
+        username: Option<&str>,
+        enable_mls: bool,
+    ) -> Result<Self> {
         static INIT: OnceLock<sys::faith_status_code_t> = OnceLock::new();
         status(*INIT.get_or_init(|| unsafe { sys::faith_client_init_global(0) }))?;
         fn string(bytes: &[u8]) -> Result<CString> {
@@ -448,6 +465,7 @@ impl Client {
             store_event_context: store.as_mut().map_or(std::ptr::null_mut(), |s| {
                 (&mut **s as *mut StoreContext).cast()
             }),
+            enable_mls,
             ..Default::default()
         };
         let raw = NonNull::new(unsafe { sys::faith_client_create(&raw_config) })
@@ -512,13 +530,19 @@ impl Client {
         force_username_disclosure: bool,
         disclose_username: bool,
     ) -> Result<()> {
-        self.request_conversation_with_options(
-            conversation,
-            recipient,
-            force_username_disclosure,
-            disclose_username,
-            false,
-        )
+        let conversation = sys::faith_conversation_id_t {
+            bytes: conversation.0,
+        };
+        let recipient = sys::faith_auth_id_t { bytes: recipient.0 };
+        status(unsafe {
+            sys::faith_client_request_conversation_with_disclosure(
+                self.raw.as_ptr(),
+                &conversation,
+                &recipient,
+                force_username_disclosure,
+                disclose_username,
+            )
+        })
     }
 
     pub fn request_conversation_with_options(
@@ -622,6 +646,30 @@ impl Client {
         })
     }
 
+    pub fn respond_conversation_with_request_flags(
+        &self,
+        conversation: Id,
+        requester: Id,
+        accepted: bool,
+        request_flags: u8,
+        disclose_username: bool,
+    ) -> Result<()> {
+        let conversation = sys::faith_conversation_id_t {
+            bytes: conversation.0,
+        };
+        let requester = sys::faith_auth_id_t { bytes: requester.0 };
+        status(unsafe {
+            sys::faith_client_respond_conversation_with_request_flags(
+                self.raw.as_ptr(),
+                &conversation,
+                &requester,
+                accepted,
+                request_flags,
+                disclose_username,
+            )
+        })
+    }
+
     pub fn deliver_group(&self, packet: &GroupPacket, targets: &[Id]) -> Result<()> {
         if targets.is_empty() || targets.len() > sys::FAITH_GROUP_MAX_TARGETS as usize {
             return Err(Error::Invalid("invalid delivery targets"));
@@ -640,6 +688,14 @@ impl Client {
             )
         })
     }
+
+    pub fn update_mls_group(&self, conversation: Id) -> Result<()> {
+        let conversation = sys::faith_conversation_id_t {
+            bytes: conversation.0,
+        };
+        status(unsafe { sys::faith_mls_update_group(self.raw.as_ptr(), &conversation) })
+    }
+
     /// Consume the eventfd counter before draining next_event(). Reading does not
     /// remove events; a racing producer signals again, avoiding lost wakeups.
     pub fn clear_event_signal(&self) -> std::io::Result<()> {
