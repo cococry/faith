@@ -13,14 +13,14 @@
 
 static faith_status_code_t _handshake_identity_run(faith_db_t *db, void *data);
 static void                _handshake_identity_complete(void *owner, void *data,
-                                              faith_status_code_t status);
+                                                        faith_status_code_t status);
 
 static faith_status_code_t _handshake_identity_run(faith_db_t *db, void *data) {
   return db_identity_resolve(db, data);
 }
 
 static void _handshake_identity_complete(void *owner, void *data,
-                               faith_status_code_t status) {
+                                         faith_status_code_t status) {
   server_state_t    *s = owner;
   db_identity_job_t *job = data;
   job->status = status;
@@ -262,7 +262,8 @@ faith_status_code_t auth_handle_challenge_response(
   /* Client passed authorization */
   /* =============================== */
 
-  if (params->username[0] || !sess || faith_now_ms() - sess->verified_at_ms >= 30000) {
+  if (params->username[0] || !sess ||
+      faith_now_ms() - sess->verified_at_ms >= 30000) {
     db_identity_job_t job = {
         .client_id = cl->conn.id,
         .auth_id = params->sender_auth_id,

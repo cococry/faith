@@ -31,4 +31,4 @@ typedef struct {
 
 faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data);
 
-void                db_events_repo_destroy(void *data);
+void db_events_repo_destroy(void *data);

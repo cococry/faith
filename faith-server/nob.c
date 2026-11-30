@@ -152,10 +152,10 @@ static const char *faithd_objects[] = {
 };
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                 const char *object);
+                                      const char *object);
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                 const char *object) {
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -201,7 +201,8 @@ bool build(void) {
     goto cleanup;
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_sources); i++) {
-    if (!_nob_compile_source_async(&procs, faithd_sources[i], faithd_objects[i]))
+    if (!_nob_compile_source_async(&procs, faithd_sources[i],
+                                   faithd_objects[i]))
       goto cleanup;
   }
 

@@ -40,7 +40,7 @@ typedef enum {
                    FAITH_ED25519_PUBLIC_KEY_SIZE /* client public key */ +     \
                    sizeof(uint64_t) /* client nonce */)
 
-#define FAITH_ENVL_CTS_HELLO_BODY_SIZE_MAX \
+#define FAITH_ENVL_CTS_HELLO_BODY_SIZE_MAX                                     \
   (FAITH_ENVL_CTS_HELLO_BODY_SIZE + FAITH_USERNAME_MAX)
 
 #define FAITH_ENVL_STC_HELLO_CHALLENGE_BODY_SIZE                               \

@@ -4,29 +4,30 @@
 
 static const uint8_t package_header[] = {0, FAITH_MLS_VERSION, 0, 5};
 
-static bool _mls_proposal_same_credential(const faith_mls_leaf_t *a, const faith_mls_leaf_t *b);
-static faith_status_code_t _mls_proposal_batch_targets(const faith_mls_tree_t      *tree,
-                                          uint32_t                  committer,
-                                          const faith_mls_proposal_t  *proposals,
-                                          size_t                    count,
-                                          faith_mls_proposal_result_t *result);
-static faith_status_code_t _mls_proposal_add(faith_mls_tree_t           *tree,
-                                const faith_mls_proposal_t *proposal, uint64_t now,
-                                uint32_t *index);
-static faith_status_code_t _mls_proposal_update(faith_mls_tree_t *tree, faith_mls_span_t group_id,
-                                   const faith_mls_proposal_t *proposal);
+static bool _mls_proposal_same_credential(const faith_mls_leaf_t *a,
+                                          const faith_mls_leaf_t *b);
+static faith_status_code_t
+_mls_proposal_batch_targets(const faith_mls_tree_t *tree, uint32_t committer,
+                            const faith_mls_proposal_t *proposals, size_t count,
+                            faith_mls_proposal_result_t *result);
+static faith_status_code_t
+_mls_proposal_add(faith_mls_tree_t *tree, const faith_mls_proposal_t *proposal,
+                  uint64_t now, uint32_t *index);
+static faith_status_code_t
+_mls_proposal_update(faith_mls_tree_t *tree, faith_mls_span_t group_id,
+                     const faith_mls_proposal_t *proposal);
 
-static bool _mls_proposal_same_credential(const faith_mls_leaf_t *a, const faith_mls_leaf_t *b) {
+static bool _mls_proposal_same_credential(const faith_mls_leaf_t *a,
+                                          const faith_mls_leaf_t *b) {
   return a->credential_size == b->credential_size &&
          !memcmp(a->wire + a->credential_offset, b->wire + b->credential_offset,
                  a->credential_size);
 }
 
-static faith_status_code_t _mls_proposal_batch_targets(const faith_mls_tree_t      *tree,
-                                          uint32_t                  committer,
-                                          const faith_mls_proposal_t  *proposals,
-                                          size_t                    count,
-                                          faith_mls_proposal_result_t *result) {
+static faith_status_code_t
+_mls_proposal_batch_targets(const faith_mls_tree_t *tree, uint32_t committer,
+                            const faith_mls_proposal_t *proposals, size_t count,
+                            faith_mls_proposal_result_t *result) {
   for (size_t i = 0; i < count; i++) {
     uint32_t *mask, leaf;
 
@@ -62,9 +63,9 @@ static faith_status_code_t _mls_proposal_batch_targets(const faith_mls_tree_t   
   return FAITH_OK;
 }
 
-static faith_status_code_t _mls_proposal_add(faith_mls_tree_t           *tree,
-                                const faith_mls_proposal_t *proposal, uint64_t now,
-                                uint32_t *index) {
+static faith_status_code_t
+_mls_proposal_add(faith_mls_tree_t *tree, const faith_mls_proposal_t *proposal,
+                  uint64_t now, uint32_t *index) {
   const uint8_t         *data = proposal->body.package;
   const size_t           size = sizeof(proposal->body.package);
   faith_mls_keypackage_t package;
@@ -90,15 +91,17 @@ static faith_status_code_t _mls_proposal_add(faith_mls_tree_t           *tree,
   return faith_mls_tree_add(tree, &leaf, index);
 }
 
-static faith_status_code_t _mls_proposal_update(faith_mls_tree_t *tree, faith_mls_span_t group_id,
-                                   const faith_mls_proposal_t *proposal) {
-  uint32_t             index = proposal->sender;
+static faith_status_code_t
+_mls_proposal_update(faith_mls_tree_t *tree, faith_mls_span_t group_id,
+                     const faith_mls_proposal_t *proposal) {
+  uint32_t                index = proposal->sender;
   const faith_mls_leaf_t *old = &tree->leaves[index],
-                      *leaf = &proposal->body.update;
+                         *leaf = &proposal->body.update;
 
-  if (leaf->source != FH_MLS_LEAF_UPDATE || !_mls_proposal_same_credential(old, leaf) ||
-      memcmp(faith_mls_leaf_signature_key(old), faith_mls_leaf_signature_key(leaf),
-             FAITH_MLS_KEY_SIZE))
+  if (leaf->source != FH_MLS_LEAF_UPDATE ||
+      !_mls_proposal_same_credential(old, leaf) ||
+      memcmp(faith_mls_leaf_signature_key(old),
+             faith_mls_leaf_signature_key(leaf), FAITH_MLS_KEY_SIZE))
     return FAITH_ERR_UNAUTHORIZED;
 
   _FH_CHECK_RETURN(faith_mls_leaf_verify(leaf, group_id, index));
@@ -110,8 +113,9 @@ static faith_status_code_t _mls_proposal_update(faith_mls_tree_t *tree, faith_ml
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
-faith_status_code_t faith_mls_proposal_encode(const faith_mls_proposal_t *proposal,
-                                           faith_mls_buffer_t         *out) {
+faith_status_code_t
+faith_mls_proposal_encode(const faith_mls_proposal_t *proposal,
+                          faith_mls_buffer_t         *out) {
   if (!proposal || !out)
     return FAITH_ERR_INVALID;
 
@@ -150,12 +154,12 @@ faith_status_code_t faith_mls_proposal_encode(const faith_mls_proposal_t *propos
 }
 
 faith_status_code_t faith_mls_proposal_decode(const uint8_t *data, size_t size,
-                                           size_t *offset, uint32_t sender,
-                                           faith_mls_proposal_t *out) {
+                                              size_t *offset, uint32_t sender,
+                                              faith_mls_proposal_t *out) {
   if (!data || !offset || !out)
     return FAITH_ERR_INVALID;
 
-  size_t            pos = *offset;
+  size_t               pos = *offset;
   faith_mls_proposal_t proposal = {.sender = sender};
   FAITH_DECODE_U16_BE_RETURN(data, size, pos, proposal.type);
 
@@ -192,22 +196,22 @@ faith_status_code_t faith_mls_proposal_decode(const uint8_t *data, size_t size,
 
 faith_status_code_t
 faith_mls_proposal_ref(faith_mls_span_t authenticated,
-                    uint8_t       out[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
-  const char      label[] = "MLS 1.0 Proposal Reference";
+                       uint8_t          out[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
+  const char         label[] = "MLS 1.0 Proposal Reference";
   faith_mls_buffer_t input;
   input.size = 0;
   _FH_CHECK_RETURN(faith_mls_put_vector(input.data, sizeof(input.data),
-                                     &input.size, label, sizeof(label) - 1));
+                                        &input.size, label, sizeof(label) - 1));
   _FH_CHECK_RETURN(faith_mls_put_vector(input.data, sizeof(input.data),
-                                     &input.size, authenticated.data,
-                                     authenticated.size));
+                                        &input.size, authenticated.data,
+                                        authenticated.size));
 
   return faith_mls_digest(input.data, input.size, out);
 }
 
-faith_status_code_t
-faith_mls_package_leaf(const uint8_t  package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE],
-                    faith_mls_leaf_t *leaf) {
+faith_status_code_t faith_mls_package_leaf(
+    const uint8_t     package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE],
+    faith_mls_leaf_t *leaf) {
   if (!package || !leaf ||
       memcmp(package, package_header, sizeof(package_header)))
     return FAITH_ERR_INVALID;
@@ -230,18 +234,18 @@ faith_mls_package_leaf(const uint8_t  package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE
   return faith_mls_leaf_decode(package, size, &pos, leaf);
 }
 
-faith_status_code_t
-faith_mls_apply_proposals(const faith_mls_tree_t *tree, faith_mls_span_t group_id,
-                       uint32_t committer, const faith_mls_proposal_t *proposals,
-                       size_t count, uint64_t now, faith_mls_tree_t *out,
-                       faith_mls_proposal_result_t *result) {
+faith_status_code_t faith_mls_apply_proposals(
+    const faith_mls_tree_t *tree, faith_mls_span_t group_id, uint32_t committer,
+    const faith_mls_proposal_t *proposals, size_t count, uint64_t now,
+    faith_mls_tree_t *out, faith_mls_proposal_result_t *result) {
   if (!tree || committer >= FH_MLS_TREE_LEAVES ||
-      !faith_mls_tree_key(tree, 2 * committer) || !out || out == tree || !result ||
-      count > FAITH_MLS_PROPOSALS_MAX || (count && !proposals))
+      !faith_mls_tree_key(tree, 2 * committer) || !out || out == tree ||
+      !result || count > FAITH_MLS_PROPOSALS_MAX || (count && !proposals))
     return FAITH_ERR_INVALID;
 
   faith_mls_proposal_result_t changed = {0};
-  _FH_CHECK_RETURN(_mls_proposal_batch_targets(tree, committer, proposals, count, &changed));
+  _FH_CHECK_RETURN(
+      _mls_proposal_batch_targets(tree, committer, proposals, count, &changed));
 
   *out = *tree;
 

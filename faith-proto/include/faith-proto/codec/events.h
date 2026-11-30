@@ -20,20 +20,20 @@
 
 #define FAITH_EVENTS_CODEC(X)                                                  \
   X(FAITH_EVENT_CONVERSATION_CREATED, 0)                                       \
-  X(FAITH_EVENT_GROUP_PACKET, 1) \
-  X(FAITH_EVENT_CONVERSATION_REQUEST, 2) \
-  X(FAITH_EVENT_CONVERSATION_RESPONSE, 3) \
-  X(FAITH_EVENT_CONVERSATION_USERNAMES, 4) \
-  X(FAITH_EVENT_MLS_PROPOSAL, 5) \
-  X(FAITH_EVENT_MLS_COMMIT, 6) \
-  X(FAITH_EVENT_MLS_WELCOME, 7) \
-  X(FAITH_EVENT_MLS_KEYPACKAGE, 8) \
-  X(FAITH_EVENT_MLS_APPLICATION, 9) \
+  X(FAITH_EVENT_GROUP_PACKET, 1)                                               \
+  X(FAITH_EVENT_CONVERSATION_REQUEST, 2)                                       \
+  X(FAITH_EVENT_CONVERSATION_RESPONSE, 3)                                      \
+  X(FAITH_EVENT_CONVERSATION_USERNAMES, 4)                                     \
+  X(FAITH_EVENT_MLS_PROPOSAL, 5)                                               \
+  X(FAITH_EVENT_MLS_COMMIT, 6)                                                 \
+  X(FAITH_EVENT_MLS_WELCOME, 7)                                                \
+  X(FAITH_EVENT_MLS_KEYPACKAGE, 8)                                             \
+  X(FAITH_EVENT_MLS_APPLICATION, 9)                                            \
   X(FAITH_EVENT_MLS_GROUP_INFO, 10)
 
 /* A forced invitation appends the force flag (1) and the requesting owner's
  * username to the legacy request event. The username has no terminator. */
-#define FAITH_CONVERSATION_REQUEST_EVENT_MAX \
+#define FAITH_CONVERSATION_REQUEST_EVENT_MAX                                   \
   (FAITH_CONVERSATION_ID_SIZE + FAITH_AUTH_ID_SIZE + 1 + FAITH_USERNAME_MAX)
 
 /* Conversation ID followed by one or more (auth ID, size, username) entries.

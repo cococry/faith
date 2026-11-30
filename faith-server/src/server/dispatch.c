@@ -14,16 +14,17 @@
 
 #define _MODULE_NAME "server/dispatch"
 
-static faith_status_code_t _dispatch_server_dispatch_envelope(server_state_t *s,
-                                                    client_conn_t  *cl,
-                                                    faith_frame_t  *frame);
+static faith_status_code_t
+_dispatch_server_dispatch_envelope(server_state_t *s, client_conn_t *cl,
+                                   faith_frame_t *frame);
+
+static faith_status_code_t _dispatch_server_handle_ping(server_state_t *s,
+                                                        client_conn_t  *cl,
+                                                        faith_frame_t  *frame);
 
 static faith_status_code_t
-_dispatch_server_handle_ping(server_state_t *s, client_conn_t *cl, faith_frame_t *frame);
-
-static faith_status_code_t _dispatch_server_dispatch_envelope(server_state_t *s,
-                                                    client_conn_t  *cl,
-                                                    faith_frame_t  *frame) {
+_dispatch_server_dispatch_envelope(server_state_t *s, client_conn_t *cl,
+                                   faith_frame_t *frame) {
   if (!s || !frame || !cl)
     return FAITH_ERR_INVALID;
 
@@ -79,8 +80,9 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t
-_dispatch_server_handle_ping(server_state_t *s, client_conn_t *cl, faith_frame_t *frame) {
+static faith_status_code_t _dispatch_server_handle_ping(server_state_t *s,
+                                                        client_conn_t  *cl,
+                                                        faith_frame_t  *frame) {
   if (!s || !cl || cl->closing || !frame)
     return FAITH_ERR_INVALID;
 

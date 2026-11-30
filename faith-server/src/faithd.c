@@ -9,7 +9,7 @@ enum { OPTIONS_NORMAL, OPTIONS_INVALID, JUST_PRINT_PRINT_HELP };
 static int listen_port = 4433;
 
 static void _faithd_print_usage(const char *prog);
-static int _faithd_parse_args(int argc, char **argv);
+static int  _faithd_parse_args(int argc, char **argv);
 
 static void _faithd_print_usage(const char *prog) {
   printf("Usage: %s [options]\n"

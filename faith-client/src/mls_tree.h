@@ -41,7 +41,7 @@ typedef struct {
 typedef struct {
   faith_mls_leaf_t   leaves[FH_MLS_TREE_LEAVES];
   faith_mls_parent_t parents[FH_MLS_TREE_LEAVES - 1];
-  uint32_t        leaf_count;
+  uint32_t           leaf_count;
 } faith_mls_tree_t;
 
 typedef struct {
@@ -50,51 +50,57 @@ typedef struct {
 } faith_mls_resolution_t;
 
 typedef struct {
-  uint8_t             parent;
-  uint8_t             sibling;
+  uint8_t                parent;
+  uint8_t                sibling;
   faith_mls_resolution_t resolution;
 } faith_mls_path_step_t;
 
 typedef struct {
   faith_mls_path_step_t steps[FH_MLS_TREE_DEPTH];
-  size_t             count;
+  size_t                count;
 } faith_mls_path_t;
 
 faith_status_code_t faith_mls_leaf_decode(const uint8_t *data, size_t size,
-                                       size_t *offset, faith_mls_leaf_t *out);
+                                          size_t           *offset,
+                                          faith_mls_leaf_t *out);
 
-const uint8_t      *faith_mls_leaf_signature_key(const faith_mls_leaf_t *leaf);
+const uint8_t *faith_mls_leaf_signature_key(const faith_mls_leaf_t *leaf);
 
-const uint8_t      *faith_mls_tree_key(const faith_mls_tree_t *tree, uint32_t node);
+const uint8_t *faith_mls_tree_key(const faith_mls_tree_t *tree, uint32_t node);
 
 faith_status_code_t faith_mls_tree_decode(const uint8_t *data, size_t size,
-                                       faith_mls_tree_t *out);
+                                          faith_mls_tree_t *out);
 
-faith_status_code_t faith_mls_tree_encode(const faith_mls_tree_t *tree, uint8_t *out,
-                                       size_t cap, size_t *size);
+faith_status_code_t faith_mls_tree_encode(const faith_mls_tree_t *tree,
+                                          uint8_t *out, size_t cap,
+                                          size_t *size);
 
 faith_status_code_t faith_mls_tree_add(faith_mls_tree_t       *tree,
-                                    const faith_mls_leaf_t *leaf, uint32_t *index);
+                                       const faith_mls_leaf_t *leaf,
+                                       uint32_t               *index);
 
-faith_status_code_t faith_mls_tree_replace(faith_mls_tree_t *tree, uint32_t index,
-                                        const faith_mls_leaf_t *leaf);
+faith_status_code_t faith_mls_tree_replace(faith_mls_tree_t       *tree,
+                                           uint32_t                index,
+                                           const faith_mls_leaf_t *leaf);
 
-faith_status_code_t faith_mls_tree_remove(faith_mls_tree_t *tree, uint32_t index);
+faith_status_code_t faith_mls_tree_remove(faith_mls_tree_t *tree,
+                                          uint32_t          index);
 
 faith_status_code_t faith_mls_tree_resolve(const faith_mls_tree_t *tree,
-                                        uint32_t             node,
-                                        faith_mls_resolution_t *out);
+                                           uint32_t                node,
+                                           faith_mls_resolution_t *out);
 
-faith_status_code_t faith_mls_tree_path(const faith_mls_tree_t *tree, uint32_t leaf,
-                                     faith_mls_path_t *out);
+faith_status_code_t faith_mls_tree_path(const faith_mls_tree_t *tree,
+                                        uint32_t leaf, faith_mls_path_t *out);
 
-faith_status_code_t faith_mls_tree_hash(const faith_mls_tree_t *tree, uint32_t node,
-                                     uint8_t out[FAITH_MLS_KEY_SIZE]);
+faith_status_code_t faith_mls_tree_hash(const faith_mls_tree_t *tree,
+                                        uint32_t                node,
+                                        uint8_t out[FAITH_MLS_KEY_SIZE]);
 
 faith_status_code_t faith_mls_tree_parent_hash(const faith_mls_tree_t   *tree,
-                                            const faith_mls_parent_t *parent,
-                                            uint32_t               sibling,
-                                            uint8_t out[FAITH_MLS_KEY_SIZE]);
+                                               const faith_mls_parent_t *parent,
+                                               uint32_t sibling,
+                                               uint8_t out[FAITH_MLS_KEY_SIZE]);
 
 faith_status_code_t faith_mls_tree_validate(const faith_mls_tree_t *tree);
 
@@ -102,4 +108,4 @@ uint32_t faith_mls_tree_parent(uint32_t node);
 
 uint32_t faith_mls_tree_root(const faith_mls_tree_t *tree);
 
-bool     faith_mls_tree_contains(uint32_t subtree, uint32_t node);
+bool faith_mls_tree_contains(uint32_t subtree, uint32_t node);

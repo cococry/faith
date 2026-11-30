@@ -11,40 +11,45 @@ static const char    kem_suite[] = "KEM\000\040";
 static const char    hpke_suite[] = "HPKE\000\040\000\001\000\001";
 static const uint8_t empty_salt[FAITH_MLS_KEY_SIZE];
 
-static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out, const char *label,
-                                      faith_mls_span_t content);
-static faith_status_code_t _mls_crypto_dh(const uint8_t *secret, const uint8_t *public_key,
-                               uint8_t out[FAITH_MLS_KEY_SIZE]);
-static faith_status_code_t _mls_crypto_hpke_extract(const char *suite, size_t suite_size,
-                                         const uint8_t *salt, const char *label,
-                                         faith_mls_span_t ikm, uint8_t *out);
-static faith_status_code_t _mls_crypto_hpke_expand(const char *suite, size_t suite_size,
-                                        const uint8_t *key, const char *label,
-                                        faith_mls_span_t info, uint8_t *out,
-                                        uint16_t length);
-static faith_status_code_t _mls_crypto_hpke(bool seal, const uint8_t *secret,
-                                 const uint8_t *peer, const uint8_t *enc,
-                                 const uint8_t *recipient, const char *label,
-                                 faith_mls_span_t context, faith_mls_span_t input,
-                                 uint8_t *out, size_t cap);
+static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out,
+                                                 const char         *label,
+                                                 faith_mls_span_t    content);
+static faith_status_code_t _mls_crypto_dh(const uint8_t *secret,
+                                          const uint8_t *public_key,
+                                          uint8_t out[FAITH_MLS_KEY_SIZE]);
+static faith_status_code_t
+_mls_crypto_hpke_extract(const char *suite, size_t suite_size,
+                         const uint8_t *salt, const char *label,
+                         faith_mls_span_t ikm, uint8_t *out);
+static faith_status_code_t
+_mls_crypto_hpke_expand(const char *suite, size_t suite_size,
+                        const uint8_t *key, const char *label,
+                        faith_mls_span_t info, uint8_t *out, uint16_t length);
+static faith_status_code_t
+_mls_crypto_hpke(bool seal, const uint8_t *secret, const uint8_t *peer,
+                 const uint8_t *enc, const uint8_t *recipient,
+                 const char *label, faith_mls_span_t context,
+                 faith_mls_span_t input, uint8_t *out, size_t cap);
 
-static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out, const char *label,
-                                      faith_mls_span_t content) {
+static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out,
+                                                 const char         *label,
+                                                 faith_mls_span_t    content) {
   char      full[64];
   const int len = snprintf(full, sizeof(full), "MLS 1.0 %s", label);
 
   if (len < 0 || (size_t)len >= sizeof(full))
     return FAITH_ERR_INVALID;
 
-  _FH_CHECK_RETURN(
-      faith_mls_put_vector(out->data, sizeof(out->data), &out->size, full, len));
+  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data),
+                                        &out->size, full, len));
 
   return faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                           content.data, content.size);
+                              content.data, content.size);
 }
 
-static faith_status_code_t _mls_crypto_dh(const uint8_t *secret, const uint8_t *public_key,
-                               uint8_t out[FAITH_MLS_KEY_SIZE]) {
+static faith_status_code_t _mls_crypto_dh(const uint8_t *secret,
+                                          const uint8_t *public_key,
+                                          uint8_t out[FAITH_MLS_KEY_SIZE]) {
   EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, secret,
                                                FAITH_MLS_KEY_SIZE);
   EVP_PKEY *peer = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL,
@@ -61,11 +66,12 @@ static faith_status_code_t _mls_crypto_dh(const uint8_t *secret, const uint8_t *
   return ok ? FAITH_OK : FAITH_ERR_CRYPTO;
 }
 
-static faith_status_code_t _mls_crypto_hpke_extract(const char *suite, size_t suite_size,
-                                         const uint8_t *salt, const char *label,
-                                         faith_mls_span_t ikm, uint8_t *out) {
+static faith_status_code_t
+_mls_crypto_hpke_extract(const char *suite, size_t suite_size,
+                         const uint8_t *salt, const char *label,
+                         faith_mls_span_t ikm, uint8_t *out) {
   faith_mls_buffer_t input = {.size = 0};
-  uint8_t        *bytes = input.data;
+  uint8_t           *bytes = input.data;
 
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, "HPKE-v1", 7);
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, suite, suite_size);
@@ -80,13 +86,13 @@ static faith_status_code_t _mls_crypto_hpke_extract(const char *suite, size_t su
   return rc;
 }
 
-static faith_status_code_t _mls_crypto_hpke_expand(const char *suite, size_t suite_size,
-                                        const uint8_t *key, const char *label,
-                                        faith_mls_span_t info, uint8_t *out,
-                                        uint16_t length) {
+static faith_status_code_t
+_mls_crypto_hpke_expand(const char *suite, size_t suite_size,
+                        const uint8_t *key, const char *label,
+                        faith_mls_span_t info, uint8_t *out, uint16_t length) {
   faith_mls_buffer_t input = {.size = 0};
-  uint8_t        *bytes = input.data;
-  const uint8_t   block = 1;
+  uint8_t           *bytes = input.data;
+  const uint8_t      block = 1;
 
   FAITH_ENCODE_U16_BE_RETURN(bytes, sizeof(input.data), input.size, length);
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, "HPKE-v1", 7);
@@ -108,45 +114,49 @@ static faith_status_code_t _mls_crypto_hpke_expand(const char *suite, size_t sui
   return rc;
 }
 
-static faith_status_code_t _mls_crypto_hpke(bool seal, const uint8_t *secret,
-                                 const uint8_t *peer, const uint8_t *enc,
-                                 const uint8_t *recipient, const char *label,
-                                 faith_mls_span_t context, faith_mls_span_t input,
-                                 uint8_t *out, size_t cap) {
-  uint8_t             schedule_context[1 + 2 * FAITH_MLS_KEY_SIZE] = {0};
-  uint8_t             kem_context[2 * FAITH_MLS_KEY_SIZE];
-  uint8_t             dh[FAITH_MLS_KEY_SIZE], prk[FAITH_MLS_KEY_SIZE];
-  uint8_t             shared[FAITH_MLS_KEY_SIZE], hs[FAITH_MLS_KEY_SIZE];
-  uint8_t             key[FH_MLS_AEAD_KEY_SIZE], nonce[FH_MLS_NONCE_SIZE];
+static faith_status_code_t
+_mls_crypto_hpke(bool seal, const uint8_t *secret, const uint8_t *peer,
+                 const uint8_t *enc, const uint8_t *recipient,
+                 const char *label, faith_mls_span_t context,
+                 faith_mls_span_t input, uint8_t *out, size_t cap) {
+  uint8_t                schedule_context[1 + 2 * FAITH_MLS_KEY_SIZE] = {0};
+  uint8_t                kem_context[2 * FAITH_MLS_KEY_SIZE];
+  uint8_t                dh[FAITH_MLS_KEY_SIZE], prk[FAITH_MLS_KEY_SIZE];
+  uint8_t                shared[FAITH_MLS_KEY_SIZE], hs[FAITH_MLS_KEY_SIZE];
+  uint8_t                key[FH_MLS_AEAD_KEY_SIZE], nonce[FH_MLS_NONCE_SIZE];
   faith_mls_buffer_t     info = {.size = 0};
   const faith_mls_span_t empty = {0};
-  faith_status_code_t _fh_result = FAITH_OK;
+  faith_status_code_t    _fh_result = FAITH_OK;
 
   memcpy(kem_context, enc, FAITH_MLS_KEY_SIZE);
   memcpy(kem_context + FAITH_MLS_KEY_SIZE, recipient, FAITH_MLS_KEY_SIZE);
   _FH_CHECK_DEFER(_mls_crypto_dh(secret, peer, dh));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(kem_suite, sizeof(kem_suite) - 1, empty_salt,
-                                "eae_prk", ((faith_mls_span_t){dh, sizeof(dh)}),
-                                prk));
-  _FH_CHECK_DEFER(
-      _mls_crypto_hpke_expand(kem_suite, sizeof(kem_suite) - 1, prk, "shared_secret",
-                   ((faith_mls_span_t){kem_context, sizeof(kem_context)}), shared,
-                   sizeof(shared)));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(
+      kem_suite, sizeof(kem_suite) - 1, empty_salt, "eae_prk",
+      ((faith_mls_span_t){dh, sizeof(dh)}), prk));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(
+      kem_suite, sizeof(kem_suite) - 1, prk, "shared_secret",
+      ((faith_mls_span_t){kem_context, sizeof(kem_context)}), shared,
+      sizeof(shared)));
   _FH_CHECK_DEFER(_mls_crypto_mls_label(&info, label, context));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1, empty_salt,
-                                "psk_id_hash", empty, schedule_context + 1));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1, empty_salt,
-                                "info_hash",
-                                ((faith_mls_span_t){info.data, info.size}),
-                                schedule_context + 1 + FAITH_MLS_KEY_SIZE));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1, shared,
-                                "secret", empty, hs));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1,
+                                           empty_salt, "psk_id_hash", empty,
+                                           schedule_context + 1));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(
+      hpke_suite, sizeof(hpke_suite) - 1, empty_salt, "info_hash",
+      ((faith_mls_span_t){info.data, info.size}),
+      schedule_context + 1 + FAITH_MLS_KEY_SIZE));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1,
+                                           shared, "secret", empty, hs));
 
-  const faith_mls_span_t schedule = {schedule_context, sizeof(schedule_context)};
-  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(hpke_suite, sizeof(hpke_suite) - 1, hs, "key",
-                               schedule, key, sizeof(key)));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(hpke_suite, sizeof(hpke_suite) - 1, hs,
-                               "base_nonce", schedule, nonce, sizeof(nonce)));
+  const faith_mls_span_t schedule = {schedule_context,
+                                     sizeof(schedule_context)};
+  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(hpke_suite, sizeof(hpke_suite) - 1,
+                                          hs, "key", schedule, key,
+                                          sizeof(key)));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(hpke_suite, sizeof(hpke_suite) - 1,
+                                          hs, "base_nonce", schedule, nonce,
+                                          sizeof(nonce)));
   _FH_CHECK_DEFER(faith_mls_aead(seal, key, nonce, input, out, cap));
 
 defer:
@@ -164,8 +174,9 @@ defer:
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
-faith_status_code_t faith_mls_put_vector(uint8_t *out, size_t cap, size_t *offset,
-                                      const void *data, size_t size) {
+faith_status_code_t faith_mls_put_vector(uint8_t *out, size_t cap,
+                                         size_t *offset, const void *data,
+                                         size_t size) {
   if (size >= (UINT32_C(1) << 30))
     return FAITH_ERR_OVERFLOW;
 
@@ -184,7 +195,7 @@ faith_status_code_t faith_mls_put_vector(uint8_t *out, size_t cap, size_t *offse
 }
 
 faith_status_code_t faith_mls_digest(const uint8_t *data, size_t size,
-                                  uint8_t out[FAITH_MLS_KEY_SIZE]) {
+                                     uint8_t out[FAITH_MLS_KEY_SIZE]) {
   unsigned int length;
   return EVP_Digest(data, size, out, &length, EVP_sha256(), NULL) == 1 &&
                  length == FAITH_MLS_KEY_SIZE
@@ -192,9 +203,9 @@ faith_status_code_t faith_mls_digest(const uint8_t *data, size_t size,
              : FAITH_ERR_CRYPTO;
 }
 
-faith_status_code_t faith_mls_hmac(const uint8_t key[FAITH_MLS_KEY_SIZE],
-                                faith_mls_span_t input,
-                                uint8_t       out[FAITH_MLS_KEY_SIZE]) {
+faith_status_code_t faith_mls_hmac(const uint8_t    key[FAITH_MLS_KEY_SIZE],
+                                   faith_mls_span_t input,
+                                   uint8_t          out[FAITH_MLS_KEY_SIZE]) {
   unsigned int length;
   return HMAC(EVP_sha256(), key, FAITH_MLS_KEY_SIZE, input.data, input.size,
               out, &length) &&
@@ -203,15 +214,16 @@ faith_status_code_t faith_mls_hmac(const uint8_t key[FAITH_MLS_KEY_SIZE],
              : FAITH_ERR_CRYPTO;
 }
 
-faith_status_code_t faith_mls_derive(const uint8_t key[FAITH_MLS_KEY_SIZE],
-                                  const char *label, faith_mls_span_t context,
-                                  uint8_t *out, size_t size) {
+faith_status_code_t faith_mls_derive(const uint8_t    key[FAITH_MLS_KEY_SIZE],
+                                     const char      *label,
+                                     faith_mls_span_t context, uint8_t *out,
+                                     size_t size) {
   if (!size || size > FAITH_MLS_KEY_SIZE)
     return FAITH_ERR_INVALID;
 
   faith_mls_buffer_t input = {.size = 0};
-  uint8_t        *bytes = input.data;
-  const uint8_t   block = 1;
+  uint8_t           *bytes = input.data;
+  const uint8_t      block = 1;
   FAITH_ENCODE_U16_BE_RETURN(bytes, sizeof(input.data), input.size, size);
   _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, context));
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, &block, 1);
@@ -229,8 +241,8 @@ faith_status_code_t faith_mls_derive(const uint8_t key[FAITH_MLS_KEY_SIZE],
 
 faith_status_code_t
 faith_mls_sign(const uint8_t secret[FAITH_MLS_KEY_SIZE], const char *label,
-            faith_mls_span_t content,
-            uint8_t       signature[FAITH_ED25519_SIGNATURE_SIZE]) {
+               faith_mls_span_t content,
+               uint8_t          signature[FAITH_ED25519_SIGNATURE_SIZE]) {
   faith_mls_buffer_t input = {.size = 0};
   _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, content));
 
@@ -247,8 +259,8 @@ faith_mls_sign(const uint8_t secret[FAITH_MLS_KEY_SIZE], const char *label,
 
 faith_status_code_t
 faith_mls_verify(const uint8_t key[FAITH_MLS_KEY_SIZE], const char *label,
-              faith_mls_span_t content,
-              const uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE]) {
+                 faith_mls_span_t content,
+                 const uint8_t    signature[FAITH_ED25519_SIGNATURE_SIZE]) {
   faith_mls_buffer_t input = {.size = 0};
   _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, content));
 
@@ -258,7 +270,7 @@ faith_mls_verify(const uint8_t key[FAITH_MLS_KEY_SIZE], const char *label,
 
 faith_status_code_t
 faith_mls_x25519_public(const uint8_t secret[FAITH_MLS_KEY_SIZE],
-                     uint8_t       public_key[FAITH_MLS_KEY_SIZE]) {
+                        uint8_t       public_key[FAITH_MLS_KEY_SIZE]) {
   EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, secret,
                                                FAITH_MLS_KEY_SIZE);
   size_t    size = FAITH_MLS_KEY_SIZE;
@@ -269,16 +281,18 @@ faith_mls_x25519_public(const uint8_t secret[FAITH_MLS_KEY_SIZE],
   return ok ? FAITH_OK : FAITH_ERR_CRYPTO;
 }
 
-faith_status_code_t faith_mls_hpke_derive(const uint8_t seed[FAITH_MLS_KEY_SIZE],
-                                       uint8_t       secret[FAITH_MLS_KEY_SIZE],
-                                       uint8_t public_key[FAITH_MLS_KEY_SIZE]) {
-  uint8_t             prk[FAITH_MLS_KEY_SIZE];
-  faith_status_code_t _fh_result = FAITH_OK;
+faith_status_code_t
+faith_mls_hpke_derive(const uint8_t seed[FAITH_MLS_KEY_SIZE],
+                      uint8_t       secret[FAITH_MLS_KEY_SIZE],
+                      uint8_t       public_key[FAITH_MLS_KEY_SIZE]) {
+  uint8_t                prk[FAITH_MLS_KEY_SIZE];
+  faith_status_code_t    _fh_result = FAITH_OK;
   const faith_mls_span_t ikm = {seed, FAITH_MLS_KEY_SIZE}, empty = {0};
-  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(kem_suite, sizeof(kem_suite) - 1, empty_salt,
-                                "dkp_prk", ikm, prk));
-  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(kem_suite, sizeof(kem_suite) - 1, prk, "sk",
-                               empty, secret, FAITH_MLS_KEY_SIZE));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_extract(kem_suite, sizeof(kem_suite) - 1,
+                                           empty_salt, "dkp_prk", ikm, prk));
+  _FH_CHECK_DEFER(_mls_crypto_hpke_expand(kem_suite, sizeof(kem_suite) - 1, prk,
+                                          "sk", empty, secret,
+                                          FAITH_MLS_KEY_SIZE));
   _FH_CHECK_DEFER(faith_mls_x25519_public(secret, public_key));
 
 defer:
@@ -289,17 +303,16 @@ defer:
   return _fh_result;
 }
 
-faith_status_code_t faith_mls_hpke_seal(const uint8_t key[FAITH_MLS_KEY_SIZE],
-                                     const char *label, faith_mls_span_t context,
-                                     faith_mls_span_t plaintext,
-                                     uint8_t       enc[FAITH_MLS_KEY_SIZE],
-                                     uint8_t *out, size_t cap) {
+faith_status_code_t
+faith_mls_hpke_seal(const uint8_t key[FAITH_MLS_KEY_SIZE], const char *label,
+                    faith_mls_span_t context, faith_mls_span_t plaintext,
+                    uint8_t enc[FAITH_MLS_KEY_SIZE], uint8_t *out, size_t cap) {
   uint8_t             ephemeral[FAITH_MLS_KEY_SIZE];
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_random_bytes(ephemeral, sizeof(ephemeral)));
   _FH_CHECK_DEFER(faith_mls_x25519_public(ephemeral, enc));
-  _FH_CHECK_DEFER(_mls_crypto_hpke(true, ephemeral, key, enc, key, label, context,
-                        plaintext, out, cap));
+  _FH_CHECK_DEFER(_mls_crypto_hpke(true, ephemeral, key, enc, key, label,
+                                   context, plaintext, out, cap));
 
 defer:
   OPENSSL_cleanse(ephemeral, sizeof(ephemeral));
@@ -307,22 +320,23 @@ defer:
   return _fh_result;
 }
 
-faith_status_code_t faith_mls_hpke_open(const uint8_t secret[FAITH_MLS_KEY_SIZE],
-                                     const uint8_t enc[FAITH_MLS_KEY_SIZE],
-                                     const char *label, faith_mls_span_t context,
-                                     faith_mls_span_t ciphertext, uint8_t *out,
-                                     size_t cap) {
+faith_status_code_t
+faith_mls_hpke_open(const uint8_t secret[FAITH_MLS_KEY_SIZE],
+                    const uint8_t enc[FAITH_MLS_KEY_SIZE], const char *label,
+                    faith_mls_span_t context, faith_mls_span_t ciphertext,
+                    uint8_t *out, size_t cap) {
   uint8_t recipient[FAITH_MLS_KEY_SIZE];
   _FH_CHECK_RETURN(faith_mls_x25519_public(secret, recipient));
 
-  return _mls_crypto_hpke(false, secret, enc, enc, recipient, label, context, ciphertext,
-               out, cap);
+  return _mls_crypto_hpke(false, secret, enc, enc, recipient, label, context,
+                          ciphertext, out, cap);
 }
 
-faith_status_code_t faith_mls_aead(bool          seal,
-                                const uint8_t key[FH_MLS_AEAD_KEY_SIZE],
-                                const uint8_t nonce[FH_MLS_NONCE_SIZE],
-                                faith_mls_span_t input, uint8_t *out, size_t cap) {
+faith_status_code_t faith_mls_aead(bool             seal,
+                                   const uint8_t    key[FH_MLS_AEAD_KEY_SIZE],
+                                   const uint8_t    nonce[FH_MLS_NONCE_SIZE],
+                                   faith_mls_span_t input, uint8_t *out,
+                                   size_t cap) {
   if (!input.data || !out || input.size > INT_MAX ||
       (!seal && input.size < FH_MLS_TAG_SIZE))
     return FAITH_ERR_INVALID;

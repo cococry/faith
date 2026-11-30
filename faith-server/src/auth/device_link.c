@@ -16,11 +16,13 @@
 
 #define _MODULE_NAME "auth/device_link"
 
-static faith_status_code_t _device_link_send_device_auth_response_failed(server_state_t *s,
-                                                            client_conn_t *cl);
+static faith_status_code_t
+_device_link_send_device_auth_response_failed(server_state_t *s,
+                                              client_conn_t  *cl);
 
-static faith_status_code_t _device_link_send_device_auth_response_failed(server_state_t *s,
-                                                            client_conn_t *cl) {
+static faith_status_code_t
+_device_link_send_device_auth_response_failed(server_state_t *s,
+                                              client_conn_t  *cl) {
   if (!s || !cl || cl->closing)
     return FAITH_ERR_INVALID;
 

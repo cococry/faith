@@ -164,7 +164,8 @@
     (offset) += _fh_view_length;                                               \
   } while (0)
 
-#define FAITH_DECODE_MLS_VECTOR_RETURN(payload, capacity, offset, view, length)\
+#define FAITH_DECODE_MLS_VECTOR_RETURN(payload, capacity, offset, view,        \
+                                       length)                                 \
   do {                                                                         \
     uint8_t _fh_vector_first;                                                  \
     FAITH_DECODE_RETURN(payload, capacity, offset, &_fh_vector_first, 1);      \
@@ -176,7 +177,8 @@
                                                                                \
     case 1:                                                                    \
       (offset)--;                                                              \
-      FAITH_DECODE_U16_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      FAITH_DECODE_U16_BE_RETURN(payload, capacity, offset,                    \
+                                 _fh_vector_length);                           \
       _fh_vector_length &= 0x3fff;                                             \
                                                                                \
       if (_fh_vector_length < 64)                                              \
@@ -186,7 +188,8 @@
                                                                                \
     case 2:                                                                    \
       (offset)--;                                                              \
-      FAITH_DECODE_U32_BE_RETURN(payload, capacity, offset, _fh_vector_length);\
+      FAITH_DECODE_U32_BE_RETURN(payload, capacity, offset,                    \
+                                 _fh_vector_length);                           \
       _fh_vector_length &= 0x3fffffff;                                         \
                                                                                \
       if (_fh_vector_length < 16384)                                           \

@@ -106,11 +106,11 @@ typedef enum {
 
 uint16_t faith_version_pack(uint8_t major, uint8_t minor, uint8_t patch);
 
-uint8_t  faith_version_major(uint16_t v);
+uint8_t faith_version_major(uint16_t v);
 
-uint8_t  faith_version_minor(uint16_t v);
+uint8_t faith_version_minor(uint16_t v);
 
-uint8_t  faith_version_patch(uint16_t v);
+uint8_t faith_version_patch(uint16_t v);
 
 const char *faith_status_code_name(faith_status_code_t code);
 

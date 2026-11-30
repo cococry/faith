@@ -6,8 +6,8 @@
 #include <time.h>
 
 static EVP_PKEY *_mls_generate_key(int type);
-static int       _mls_public_key(EVP_PKEY *key, uint8_t out[FAITH_MLS_KEY_SIZE]);
-static bool      _mls_private_key(EVP_PKEY *key, uint8_t out[FAITH_MLS_KEY_SIZE]);
+static int  _mls_public_key(EVP_PKEY *key, uint8_t out[FAITH_MLS_KEY_SIZE]);
+static bool _mls_private_key(EVP_PKEY *key, uint8_t out[FAITH_MLS_KEY_SIZE]);
 static faith_status_code_t
 _mls_sign_keypackage(EVP_PKEY *key, faith_mls_keypackage_t *package, bool leaf);
 
@@ -40,8 +40,9 @@ static bool _mls_private_key(EVP_PKEY *key, uint8_t out[FAITH_MLS_KEY_SIZE]) {
          size == FAITH_MLS_KEY_SIZE;
 }
 
-static faith_status_code_t
-_mls_sign_keypackage(EVP_PKEY *key, faith_mls_keypackage_t *package, bool leaf) {
+static faith_status_code_t _mls_sign_keypackage(EVP_PKEY               *key,
+                                                faith_mls_keypackage_t *package,
+                                                bool                    leaf) {
   uint8_t content[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
   size_t  content_size = 0;
   _FH_CHECK_RETURN(faith_mls_keypackage_sign_content(
@@ -89,17 +90,17 @@ void _faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages) {
 }
 
 faith_status_code_t faith_mls_join_key_generate(const faith_auth_id_t   *auth,
-                                             const faith_device_id_t *device,
-                                             uint64_t           not_before,
-                                             uint64_t           not_after,
-                                             faith_mls_join_key_t *out) {
+                                                const faith_device_id_t *device,
+                                                uint64_t not_before,
+                                                uint64_t not_after,
+                                                faith_mls_join_key_t *out) {
   if (!auth || !device || !out || not_before >= not_after)
     return FAITH_ERR_INVALID;
 
   EVP_PKEY              *signing = _mls_generate_key(EVP_PKEY_ED25519);
   EVP_PKEY              *init = _mls_generate_key(EVP_PKEY_X25519);
   EVP_PKEY              *leaf = _mls_generate_key(EVP_PKEY_X25519);
-  faith_mls_join_key_t      generated;
+  faith_mls_join_key_t   generated;
   faith_mls_keypackage_t package = {.not_before = not_before,
                                     .not_after = not_after,
                                     .auth_id = *auth,
@@ -156,7 +157,7 @@ faith_mls_keypackage_create(faith_client_t *client, uint64_t not_before,
 
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_mls_join_key_generate(&auth, &device, not_before,
-                                           not_after, &pending->join));
+                                              not_after, &pending->join));
   uint8_t reference[FAITH_MLS_KEYPACKAGE_REF_SIZE];
   _FH_CHECK_DEFER(faith_mls_keypackage_reference(
       pending->join.package, sizeof(pending->join.package), reference));

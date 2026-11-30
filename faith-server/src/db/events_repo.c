@@ -6,8 +6,8 @@
 
 static bool      _events_repo_command(faith_db_t *db, const char *sql);
 static PGresult *_events_repo_query(faith_db_t *db, const char *sql, int count,
-                        const char **values, const int *lengths,
-                        const int *formats);
+                                    const char **values, const int *lengths,
+                                    const int *formats);
 
 static bool _events_repo_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
@@ -18,8 +18,8 @@ static bool _events_repo_command(faith_db_t *db, const char *sql) {
 }
 
 static PGresult *_events_repo_query(faith_db_t *db, const char *sql, int count,
-                        const char **values, const int *lengths,
-                        const int *formats) {
+                                    const char **values, const int *lengths,
+                                    const int *formats) {
   PGresult *res =
       PQexecParams(db->conn, sql, count, NULL, values, lengths, formats, 0);
 
@@ -49,12 +49,12 @@ faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data) {
     const char *values[] = {(const char *)job->auth_id.bytes,
                             (const char *)job->device_id.bytes, seq};
     int         lengths[] = {16, 16, 0}, formats[] = {1, 1, 0};
-    PGresult   *rows =
-        _events_repo_query(db,
-               "SELECT seq_num,event_type,event_data FROM device_events "
-               "WHERE auth_id=$1 AND device_id=$2 AND seq_num >= $3::bigint "
-               "ORDER BY seq_num LIMIT 256",
-               3, values, lengths, formats);
+    PGresult   *rows = _events_repo_query(
+        db,
+        "SELECT seq_num,event_type,event_data FROM device_events "
+          "WHERE auth_id=$1 AND device_id=$2 AND seq_num >= $3::bigint "
+          "ORDER BY seq_num LIMIT 256",
+        3, values, lengths, formats);
 
     if (!rows)
       return FAITH_ERR_IO;
@@ -140,8 +140,9 @@ faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data) {
   if (!job->in_transaction && !_events_repo_command(db, "BEGIN"))
     return FAITH_ERR_IO;
 
-  if (!_events_repo_command(db, "UPDATE event_storage_usage SET pending_bytes = "
-                    "pending_bytes WHERE singleton")) {
+  if (!_events_repo_command(db,
+                            "UPDATE event_storage_usage SET pending_bytes = "
+                            "pending_bytes WHERE singleton")) {
     if (!job->in_transaction)
       _events_repo_command(db, "ROLLBACK");
 
@@ -169,10 +170,11 @@ faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data) {
     goto done;
 
   PQclear(res);
-  res = _events_repo_query(db,
-               "SELECT next_seq, last_acked_seq FROM device_event_inboxes "
-               "WHERE auth_id = $1 AND device_id = $2 FOR UPDATE",
-               2, values, lengths, formats);
+  res = _events_repo_query(
+      db,
+      "SELECT next_seq, last_acked_seq FROM device_event_inboxes "
+      "WHERE auth_id = $1 AND device_id = $2 FOR UPDATE",
+      2, values, lengths, formats);
 
   if (!res || PQntuples(res) != 1)
     goto done;
@@ -194,20 +196,22 @@ faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data) {
 
     job->event.seq_num = next_seq;
     snprintf(sequence, sizeof(sequence), "%" PRIu64, next_seq);
-    res = _events_repo_query(db,
-                 "INSERT INTO device_events "
-                 "(auth_id, device_id, seq_num, event_type, event_data) "
-                 "VALUES ($1, $2, $3::bigint, $4::integer, $5)",
-                 5, values, lengths, formats);
+    res = _events_repo_query(
+        db,
+        "INSERT INTO device_events "
+        "(auth_id, device_id, seq_num, event_type, event_data) "
+        "VALUES ($1, $2, $3::bigint, $4::integer, $5)",
+        5, values, lengths, formats);
 
     if (!res)
       goto done;
 
     PQclear(res);
-    res = _events_repo_query(db,
-                 "UPDATE device_event_inboxes SET next_seq = next_seq + 1 "
-                 "WHERE auth_id = $1 AND device_id = $2",
-                 2, values, lengths, formats);
+    res = _events_repo_query(
+        db,
+        "UPDATE device_event_inboxes SET next_seq = next_seq + 1 "
+        "WHERE auth_id = $1 AND device_id = $2",
+        2, values, lengths, formats);
   } else if (job->operation == DB_EVENTS_ACK) {
     if (job->event.seq_num >= next_seq) {
       rc = FAITH_ERR_BAD_ENVELOPE;
@@ -225,19 +229,20 @@ faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data) {
 
     PQclear(res);
     res = _events_repo_query(db,
-                 "UPDATE device_event_inboxes SET last_acked_seq = "
-                 "GREATEST(last_acked_seq, $3::bigint) "
-                 "WHERE auth_id = $1 AND device_id = $2",
-                 3, values, lengths, formats);
+                             "UPDATE device_event_inboxes SET last_acked_seq = "
+                             "GREATEST(last_acked_seq, $3::bigint) "
+                             "WHERE auth_id = $1 AND device_id = $2",
+                             3, values, lengths, formats);
   } else if (job->operation == DB_EVENTS_LOAD) {
     device_event_inbox_init(&job->inbox);
     job->inbox.next_seq = next_seq;
     job->inbox.last_sent_seq = next_seq ? next_seq - 1 : UINT64_MAX;
     job->inbox.last_acked_seq = acked;
-    res = _events_repo_query(db,
-                 "SELECT seq_num, event_type, event_data FROM device_events "
-                 "WHERE auth_id = $1 AND device_id = $2 ORDER BY seq_num",
-                 2, values, lengths, formats);
+    res = _events_repo_query(
+        db,
+        "SELECT seq_num, event_type, event_data FROM device_events "
+        "WHERE auth_id = $1 AND device_id = $2 ORDER BY seq_num",
+        2, values, lengths, formats);
 
     if (!res)
       goto done;

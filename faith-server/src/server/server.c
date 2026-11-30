@@ -19,8 +19,9 @@
 
 static const char *_server_client_state_name(client_state_t state);
 static void        _server_accept_clients(server_state_t *s);
-static void        _server_handle_client_event(server_state_t *s, client_conn_t *cl,
-                                       reactor_events_t events, bool shutting_down);
+static void _server_handle_client_event(server_state_t *s, client_conn_t *cl,
+                                        reactor_events_t events,
+                                        bool             shutting_down);
 
 static void                _server_handle_shutdown_signal(int sig);
 static int                 _server_install_signal_handlers(void);
@@ -68,7 +69,8 @@ static void _server_accept_clients(server_state_t *s) {
 }
 
 static void _server_handle_client_event(server_state_t *s, client_conn_t *cl,
-                                reactor_events_t events, bool shutting_down) {
+                                        reactor_events_t events,
+                                        bool             shutting_down) {
   if (!s || !cl)
     return;
 
@@ -397,7 +399,7 @@ faith_status_code_t server_loop(server_state_t *s) {
         }
 
         _server_handle_client_event(s, (struct client_conn_t *)src->user_data,
-                            events[i].events, shutting_down);
+                                    events[i].events, shutting_down);
 
         break;
 
@@ -484,6 +486,7 @@ void server_set_client_state(server_state_t *s, struct client_conn_t *cl,
 
   if (g_verbose_logging) {
     nob_log(INFO, "[%s: client=%" PRIu64 " fd=%i] Client changed state to %s",
-            _MODULE_NAME, cl->conn.id, cl->conn.fd, _server_client_state_name(state));
+            _MODULE_NAME, cl->conn.id, cl->conn.fd,
+            _server_client_state_name(state));
   }
 }

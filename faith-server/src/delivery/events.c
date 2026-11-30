@@ -15,23 +15,24 @@
 
 static faith_status_code_t
 _events_queue_event_online_user(server_state_t *s, client_conn_t *cl,
-                         const faith_envl_stc_event_t *event);
+                                const faith_envl_stc_event_t *event);
 
 static faith_status_code_t
 _events_queue_event_batch_envl(server_state_t *s, client_conn_t *cl,
-                        const faith_envl_stc_event_batch_t *batch_envl);
+                               const faith_envl_stc_event_batch_t *batch_envl);
 
-static faith_status_code_t _events_open_stream(server_state_t *s, client_conn_t *cl,
-                                        client_device_session_data_t *sess);
+static faith_status_code_t
+_events_open_stream(server_state_t *s, client_conn_t *cl,
+                    client_device_session_data_t *sess);
 
 static void                _events_event_complete(void *owner, void *data,
-                                           faith_status_code_t status);
+                                                  faith_status_code_t status);
 static faith_status_code_t _events_submit_event(server_state_t  *s,
-                                         db_events_job_t *job);
+                                                db_events_job_t *job);
 
 static faith_status_code_t
 _events_queue_event_online_user(server_state_t *s, struct client_conn_t *cl,
-                         const faith_envl_stc_event_t *event) {
+                                const faith_envl_stc_event_t *event) {
   if (!s || !cl || !event)
     return FAITH_ERR_INVALID;
 
@@ -62,7 +63,7 @@ defer:
 
 static faith_status_code_t
 _events_queue_event_batch_envl(server_state_t *s, struct client_conn_t *cl,
-                        const faith_envl_stc_event_batch_t *batch_envl) {
+                               const faith_envl_stc_event_batch_t *batch_envl) {
   if (!batch_envl)
     return FAITH_ERR_INVALID;
 
@@ -94,8 +95,9 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t _events_open_stream(server_state_t *s, client_conn_t *cl,
-                                        client_device_session_data_t *sess) {
+static faith_status_code_t
+_events_open_stream(server_state_t *s, client_conn_t *cl,
+                    client_device_session_data_t *sess) {
   if (auth_handshake_ready(s, cl, &cl->ident.auth_id, &cl->ident.device_id) !=
       FAITH_OK) {
     return FAITH_ERR_IO;
@@ -124,7 +126,7 @@ static faith_status_code_t _events_open_stream(server_state_t *s, client_conn_t 
 }
 
 static void _events_event_complete(void *owner, void *data,
-                            faith_status_code_t status) {
+                                   faith_status_code_t status) {
   server_state_t  *s = owner;
   db_events_job_t *job = data;
 
@@ -297,7 +299,7 @@ static void _events_event_complete(void *owner, void *data,
 }
 
 static faith_status_code_t _events_submit_event(server_state_t  *s,
-                                         db_events_job_t *job) {
+                                                db_events_job_t *job) {
   db_async_job_t task = {.run = db_events_repo_execute,
                          .complete = _events_event_complete,
                          .destroy = db_events_repo_destroy,

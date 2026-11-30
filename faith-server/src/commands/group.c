@@ -28,15 +28,16 @@ typedef struct {
   db_events_job_t   *events;
 } conversation_job_t;
 
-static bool                _group_command(faith_db_t *db, const char *sql);
-static faith_status_code_t _group_check_approvals(faith_db_t *db,
-                                            const conversation_job_t *job);
-static faith_status_code_t _group_remove_members(faith_db_t *db,
-                                           const conversation_job_t *job);
+static bool _group_command(faith_db_t *db, const char *sql);
+static faith_status_code_t
+_group_check_approvals(faith_db_t *db, const conversation_job_t *job);
+static faith_status_code_t _group_remove_members(faith_db_t               *db,
+                                                 const conversation_job_t *job);
 static faith_status_code_t _group_stamp_message(conversation_job_t *job);
 static faith_status_code_t _group_create(faith_db_t *db, void *data);
-static void _group_complete(void *owner, void *data, faith_status_code_t status);
-static void _group_destroy(void *data);
+static void                _group_complete(void *owner, void *data,
+                                           faith_status_code_t status);
+static void                _group_destroy(void *data);
 
 static bool _group_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
@@ -46,15 +47,15 @@ static bool _group_command(faith_db_t *db, const char *sql) {
   return ok;
 }
 
-static faith_status_code_t _group_check_approvals(faith_db_t *db,
-                                            const conversation_job_t *job) {
+static faith_status_code_t
+_group_check_approvals(faith_db_t *db, const conversation_job_t *job) {
   if (job->kind == FAITH_GROUP_CREATE)
-    _FH_CHECK_RETURN(conv_claim(db, job->conversation_id, &job->owner, NULL, false));
+    _FH_CHECK_RETURN(
+        conv_claim(db, job->conversation_id, &job->owner, NULL, false));
 
-  const char *values[] = {(const char *)job->conversation_id,
-                          (const char *)job->owner.bytes,
-                          (const char *)job->members,
-                          (const char *)job->removed};
+  const char *values[] = {
+      (const char *)job->conversation_id, (const char *)job->owner.bytes,
+      (const char *)job->members, (const char *)job->removed};
   const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE,
                          job->n_members * FAITH_AUTH_ID_SIZE,
                          job->n_removed * FAITH_AUTH_ID_SIZE};
@@ -85,35 +86,40 @@ static faith_status_code_t _group_check_approvals(faith_db_t *db,
   return rc;
 }
 
-static faith_status_code_t _group_remove_members(faith_db_t *db,
-                                           const conversation_job_t *job) {
+static faith_status_code_t
+_group_remove_members(faith_db_t *db, const conversation_job_t *job) {
   char revision[21];
   snprintf(revision, sizeof(revision), "%" PRIu64, job->revision);
   const char *values[] = {(const char *)job->conversation_id, revision,
-                          (const char *)job->removed, (const char *)job->members};
-  const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, 0,
-                         job->n_removed * FAITH_AUTH_ID_SIZE,
-                         job->n_members * FAITH_AUTH_ID_SIZE};
-  const int formats[] = {1, 0, 1, 1};
-  PGresult *res = PQexecParams(
+                          (const char *)job->removed,
+                          (const char *)job->members};
+  const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE, 0,
+                           job->n_removed * FAITH_AUTH_ID_SIZE,
+                           job->n_members * FAITH_AUTH_ID_SIZE};
+  const int   formats[] = {1, 0, 1, 1};
+  PGresult   *res = PQexecParams(
       db->conn,
       "WITH revision AS (UPDATE conversations "
-      "SET disclosure_membership_revision = $2 WHERE conversation_id = $1 "
-      "AND (disclosure_membership_revision IS NULL OR disclosure_membership_revision < $2) "
-      "RETURNING conversation_id), membership AS ("
-      "SELECT r.recipient_id, r.recipient_id IN ("
-      "SELECT substring($4::bytea FROM t.pos FOR 16) "
-      "FROM generate_series(1, octet_length($4::bytea), 16) AS t(pos)) AS stays, "
-      "r.grouped OR r.recipient_id IN ("
-      "SELECT substring($3::bytea FROM t.pos FOR 16) "
-      "FROM generate_series(1, octet_length($3::bytea), 16) AS t(pos)) AS can_remove "
-      "FROM conversation_requests r JOIN revision USING (conversation_id) "
-      "WHERE r.accepted IS TRUE) "
-      "UPDATE conversation_requests r SET grouped = m.stays, "
-      "removed = NOT m.stays, accepted = m.stays, "
-      "disclosed_username = CASE WHEN m.stays THEN r.disclosed_username END "
-      "FROM membership m WHERE r.conversation_id = $1 AND r.recipient_id = m.recipient_id "
-      "AND (m.stays OR m.can_remove)",
+        "SET disclosure_membership_revision = $2 WHERE conversation_id = $1 "
+        "AND (disclosure_membership_revision IS NULL OR "
+        "disclosure_membership_revision < $2) "
+        "RETURNING conversation_id), membership AS ("
+        "SELECT r.recipient_id, r.recipient_id IN ("
+        "SELECT substring($4::bytea FROM t.pos FOR 16) "
+        "FROM generate_series(1, octet_length($4::bytea), 16) AS t(pos)) AS "
+        "stays, "
+        "r.grouped OR r.recipient_id IN ("
+        "SELECT substring($3::bytea FROM t.pos FOR 16) "
+        "FROM generate_series(1, octet_length($3::bytea), 16) AS t(pos)) AS "
+        "can_remove "
+        "FROM conversation_requests r JOIN revision USING (conversation_id) "
+        "WHERE r.accepted IS TRUE) "
+        "UPDATE conversation_requests r SET grouped = m.stays, "
+        "removed = NOT m.stays, accepted = m.stays, "
+        "disclosed_username = CASE WHEN m.stays THEN r.disclosed_username END "
+        "FROM membership m WHERE r.conversation_id = $1 AND r.recipient_id = "
+        "m.recipient_id "
+        "AND (m.stays OR m.can_remove)",
       4, NULL, values, lengths, formats, 0);
   bool ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
@@ -128,8 +134,9 @@ static faith_status_code_t _group_stamp_message(conversation_job_t *job) {
     return FAITH_ERR_IO;
 
   uint64_t sent_at_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-  size_t offset = job->payload_size - FAITH_GROUP_EVENT_TIMESTAMP_SIZE;
-  FAITH_ENCODE_U64_BE_RETURN(job->payload, job->payload_size, offset, sent_at_ms);
+  size_t   offset = job->payload_size - FAITH_GROUP_EVENT_TIMESTAMP_SIZE;
+  FAITH_ENCODE_U64_BE_RETURN(job->payload, job->payload_size, offset,
+                             sent_at_ms);
 
   return FAITH_OK;
 }
@@ -191,7 +198,8 @@ static faith_status_code_t _group_create(faith_db_t *db, void *data) {
   return rc;
 }
 
-static void _group_complete(void *owner, void *data, faith_status_code_t status) {
+static void _group_complete(void *owner, void *data,
+                            faith_status_code_t status) {
   server_state_t     *s = owner;
   conversation_job_t *job = data;
 
@@ -208,15 +216,14 @@ static void _group_complete(void *owner, void *data, faith_status_code_t status)
   if (!cl || cl->closing || cl->state != CLIENT_OPEN)
     return;
 
-  command_queue_result(s, cl, &job->command_id, FAITH_COMMAND_GROUP_DELIVER,
-                       status == FAITH_OK ? FAITH_COMMAND_ERR_NONE
-                       : status == FAITH_ERR_NOT_FOUND
-                           ? FAITH_COMMAND_ERR_USER_NOT_FOUND
-                       : status == FAITH_ERR_UNAUTHORIZED
-                           ? FAITH_COMMAND_ERR_UNAUTHORIZED
-                           : FAITH_COMMAND_ERR_INTERNAL_ERROR,
-                       status == FAITH_OK ? FAITH_COMMAND_RESULT_ACCEPTED
-                                          : FAITH_COMMAND_RESULT_REJECTED);
+  command_queue_result(
+      s, cl, &job->command_id, FAITH_COMMAND_GROUP_DELIVER,
+      status == FAITH_OK                 ? FAITH_COMMAND_ERR_NONE
+      : status == FAITH_ERR_NOT_FOUND    ? FAITH_COMMAND_ERR_USER_NOT_FOUND
+      : status == FAITH_ERR_UNAUTHORIZED ? FAITH_COMMAND_ERR_UNAUTHORIZED
+                                         : FAITH_COMMAND_ERR_INTERNAL_ERROR,
+      status == FAITH_OK ? FAITH_COMMAND_RESULT_ACCEPTED
+                         : FAITH_COMMAND_RESULT_REJECTED);
 }
 
 static void _group_destroy(void *data) {
@@ -271,7 +278,8 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   job->kind = packet.kind;
   job->revision = packet.revision;
   job->n_members = packet.n_members;
-  memcpy(job->members, packet.members, packet.n_members * sizeof(packet.members[0]));
+  memcpy(job->members, packet.members,
+         packet.n_members * sizeof(packet.members[0]));
   memcpy(job->conversation_id, packet.conversation_id,
          sizeof(job->conversation_id));
   job->n_targets = count;
@@ -329,7 +337,8 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
 
   job->client_id = cl->conn.id;
   job->command_id = cmd->cmd_id;
-  job->payload_size = FAITH_GROUP_EVENT_SENDER_SIZE + cmd->payload_size - offset;
+  job->payload_size =
+      FAITH_GROUP_EVENT_SENDER_SIZE + cmd->payload_size - offset;
 
   if (job->kind == FAITH_GROUP_MESSAGE)
     job->payload_size += FAITH_GROUP_EVENT_TIMESTAMP_SIZE;
@@ -345,8 +354,10 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   memcpy(job->payload, cl->ident.auth_id.bytes, FAITH_GROUP_EVENT_SENDER_SIZE);
   memcpy(job->payload + FAITH_GROUP_EVENT_SENDER_SIZE, cmd->payload + offset,
          cmd->payload_size - offset);
-  db_async_job_t task = {
-      .run = _group_create, .complete = _group_complete, .destroy = _group_destroy, .data = job};
+  db_async_job_t task = {.run = _group_create,
+                         .complete = _group_complete,
+                         .destroy = _group_destroy,
+                         .data = job};
 
   faith_status_code_t rc = db_async_submit(&s->db_pool, &task);
 

@@ -8,8 +8,8 @@
 #include "../third_party/third_party/nob.h"
 
 #define command(arg, commands, name, signature, description)                   \
-  _nob_command_loc(__FILE__, __LINE__, (arg), (commands), (name), (signature),      \
-              (description))
+  _nob_command_loc(__FILE__, __LINE__, (arg), (commands), (name), (signature), \
+                   (description))
 
 #define BUILD_FOLDER   "./build/"
 #define OBJECT_FOLDER  BUILD_FOLDER "obj/"
@@ -57,10 +57,10 @@ static const char *faith_proto_objects[] = {
 static void _nob_commands_reset(Commands *commands);
 static void _nob_print_available_commands(Commands commands);
 static bool _nob_command_loc(const char *file, int line, const char *arg,
-                        Commands *commands, const char *name,
-                        const char *signature, const char *description);
+                             Commands *commands, const char *name,
+                             const char *signature, const char *description);
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                 const char *object);
+                                      const char *object);
 static bool _nob_archive_static_library(void);
 static bool _nob_build(void);
 
@@ -93,8 +93,8 @@ static void _nob_print_available_commands(Commands commands) {
 }
 
 static bool _nob_command_loc(const char *file, int line, const char *arg,
-                        Commands *commands, const char *name,
-                        const char *signature, const char *description) {
+                             Commands *commands, const char *name,
+                             const char *signature, const char *description) {
   if (commands->picked) {
     fprintf(stderr,
             "%s:%d: ASSERTION FAILED: the branch for command `%s` fell "
@@ -127,7 +127,7 @@ static bool _nob_command_loc(const char *file, int line, const char *arg,
 }
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                 const char *object) {
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -195,7 +195,7 @@ static bool _nob_build(void) {
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_sources); i++) {
     if (!_nob_compile_source_async(&procs, faith_proto_sources[i],
-                              faith_proto_objects[i])) {
+                                   faith_proto_objects[i])) {
       goto cleanup;
     }
   }

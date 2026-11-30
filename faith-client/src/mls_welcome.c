@@ -5,46 +5,50 @@
 
 #define FH_MLS_RATCHET_TREE_EXTENSION 2u
 
-static const uint8_t       zero[FAITH_MLS_KEY_SIZE];
+static const uint8_t          zero[FAITH_MLS_KEY_SIZE];
 static const faith_mls_span_t empty;
 
-static faith_status_code_t _mls_welcome_protect_info(bool seal, const uint8_t *welcome,
-                                         faith_mls_span_t    info,
-                                         faith_mls_buffer_t *out);
-static faith_status_code_t _mls_welcome_encode_info(const faith_mls_group_t *group,
-                                        const uint8_t        *confirmation,
-                                        faith_mls_buffer_t      *out);
-static faith_status_code_t _mls_welcome_entry(const faith_mls_proposal_t *proposal,
-                                  faith_mls_span_t            encrypted_info,
-                                  const uint8_t *joiner, const uint8_t *path,
-                                  faith_mls_buffer_t *out);
-static faith_status_code_t _mls_welcome_decode_welcome(faith_mls_span_t   welcome,
-                                           const uint8_t  *wanted,
-                                           faith_mls_span_t  *info,
-                                           const uint8_t **kem,
-                                           faith_mls_span_t  *ciphertext);
-static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t   plain,
-                                           const uint8_t **joiner,
-                                           const uint8_t **path);
+static faith_status_code_t _mls_welcome_protect_info(bool             seal,
+                                                     const uint8_t   *welcome,
+                                                     faith_mls_span_t info,
+                                                     faith_mls_buffer_t *out);
+static faith_status_code_t
+_mls_welcome_encode_info(const faith_mls_group_t *group,
+                         const uint8_t *confirmation, faith_mls_buffer_t *out);
+static faith_status_code_t
+_mls_welcome_entry(const faith_mls_proposal_t *proposal,
+                   faith_mls_span_t encrypted_info, const uint8_t *joiner,
+                   const uint8_t *path, faith_mls_buffer_t *out);
+static faith_status_code_t
+_mls_welcome_decode_welcome(faith_mls_span_t welcome, const uint8_t *wanted,
+                            faith_mls_span_t *info, const uint8_t **kem,
+                            faith_mls_span_t *ciphertext);
+static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t plain,
+                                                       const uint8_t  **joiner,
+                                                       const uint8_t  **path);
 static faith_status_code_t _mls_welcome_read_tree(faith_mls_span_t  extensions,
-                                      faith_mls_tree_t *out);
-static faith_status_code_t _mls_welcome_verify_leaves(const faith_mls_tree_t *tree,
-                                          faith_mls_span_t        group_id);
-static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t *id,
-                                      const faith_auth_id_t         *inviter,
-                                      faith_mls_span_t info, const uint8_t *joiner,
-                                      uint32_t *signer, faith_mls_group_t *out);
-static faith_status_code_t _mls_welcome_select_leaf(const faith_mls_tree_t     *tree,
-                                        const faith_mls_join_key_t *key,
-                                        uint32_t                *out);
+                                                  faith_mls_tree_t *out);
+static faith_status_code_t
+_mls_welcome_verify_leaves(const faith_mls_tree_t *tree,
+                           faith_mls_span_t        group_id);
+static faith_status_code_t
+_mls_welcome_read_info(const faith_conversation_id_t *id,
+                       const faith_auth_id_t *inviter, faith_mls_span_t info,
+                       const uint8_t *joiner, uint32_t *signer,
+                       faith_mls_group_t *out);
+static faith_status_code_t
+_mls_welcome_select_leaf(const faith_mls_tree_t     *tree,
+                         const faith_mls_join_key_t *key, uint32_t *out);
 
-static faith_status_code_t _mls_welcome_protect_info(bool seal, const uint8_t *welcome,
-                                         faith_mls_span_t    info,
-                                         faith_mls_buffer_t *out) {
+static faith_status_code_t _mls_welcome_protect_info(bool             seal,
+                                                     const uint8_t   *welcome,
+                                                     faith_mls_span_t info,
+                                                     faith_mls_buffer_t *out) {
   uint8_t             key[FH_MLS_AEAD_KEY_SIZE], nonce[FH_MLS_NONCE_SIZE];
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_mls_derive(welcome, "key", empty, key, sizeof(key)));
-  _FH_CHECK_DEFER(faith_mls_derive(welcome, "nonce", empty, nonce, sizeof(nonce)));
+  _FH_CHECK_DEFER(
+      faith_mls_derive(welcome, "nonce", empty, nonce, sizeof(nonce)));
   _FH_CHECK_DEFER(
       faith_mls_aead(seal, key, nonce, info, out->data, sizeof(out->data)));
   out->size = seal ? info.size + FH_MLS_TAG_SIZE : info.size - FH_MLS_TAG_SIZE;
@@ -56,39 +60,43 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t _mls_welcome_encode_info(const faith_mls_group_t *group,
-                                        const uint8_t        *confirmation,
-                                        faith_mls_buffer_t      *out) {
+static faith_status_code_t
+_mls_welcome_encode_info(const faith_mls_group_t *group,
+                         const uint8_t *confirmation, faith_mls_buffer_t *out) {
   faith_mls_buffer_t tree, extensions;
   _FH_CHECK_RETURN(faith_mls_tree_encode(&group->tree, tree.data,
-                                      sizeof(tree.data), &tree.size));
+                                         sizeof(tree.data), &tree.size));
 
   extensions.size = 0;
   FAITH_ENCODE_U16_BE_RETURN(extensions.data, sizeof(extensions.data),
                              extensions.size, FH_MLS_RATCHET_TREE_EXTENSION);
-  _FH_CHECK_RETURN(faith_mls_put_vector(extensions.data, sizeof(extensions.data),
-                                     &extensions.size, tree.data, tree.size));
+  _FH_CHECK_RETURN(
+      faith_mls_put_vector(extensions.data, sizeof(extensions.data),
+                           &extensions.size, tree.data, tree.size));
 
   _FH_CHECK_RETURN(faith_mls_group_context(group, group->epoch, out));
-  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                                     extensions.data, extensions.size));
-  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                                     confirmation, FAITH_MLS_KEY_SIZE));
+  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data),
+                                        &out->size, extensions.data,
+                                        extensions.size));
+  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data),
+                                        &out->size, confirmation,
+                                        FAITH_MLS_KEY_SIZE));
   FAITH_ENCODE_U32_BE_RETURN(out->data, sizeof(out->data), out->size,
                              group->local.leaf);
 
   const faith_mls_span_t tbs = {out->data, out->size};
-  uint8_t             signature[FAITH_ED25519_SIGNATURE_SIZE];
-  _FH_CHECK_RETURN(faith_mls_sign(group->signing, "GroupInfoTBS", tbs, signature));
+  uint8_t                signature[FAITH_ED25519_SIGNATURE_SIZE];
+  _FH_CHECK_RETURN(
+      faith_mls_sign(group->signing, "GroupInfoTBS", tbs, signature));
 
-  return faith_mls_put_vector(out->data, sizeof(out->data), &out->size, signature,
-                           sizeof(signature));
+  return faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
+                              signature, sizeof(signature));
 }
 
-static faith_status_code_t _mls_welcome_entry(const faith_mls_proposal_t *proposal,
-                                  faith_mls_span_t            encrypted_info,
-                                  const uint8_t *joiner, const uint8_t *path,
-                                  faith_mls_buffer_t *out) {
+static faith_status_code_t
+_mls_welcome_entry(const faith_mls_proposal_t *proposal,
+                   faith_mls_span_t encrypted_info, const uint8_t *joiner,
+                   const uint8_t *path, faith_mls_buffer_t *out) {
   uint8_t reference[FAITH_MLS_KEYPACKAGE_REF_SIZE], kem[FAITH_MLS_KEY_SIZE];
   uint8_t plain[2 * (1 + FAITH_MLS_KEY_SIZE) + 2],
       encrypted[sizeof(plain) + FH_MLS_TAG_SIZE];
@@ -103,28 +111,28 @@ static faith_status_code_t _mls_welcome_entry(const faith_mls_proposal_t *propos
       package, sizeof(proposal->body.package), reference));
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_mls_put_vector(data, sizeof(plain), &size, joiner,
-                                    FAITH_MLS_KEY_SIZE));
+                                       FAITH_MLS_KEY_SIZE));
   if (size >= sizeof(plain))
     _FH_RETURN_DEFER(FAITH_ERR_OVERFLOW);
   data[size++] = has_path;
 
   if (path)
     _FH_CHECK_DEFER(faith_mls_put_vector(data, sizeof(plain), &size, path,
-                                      FAITH_MLS_KEY_SIZE));
+                                         FAITH_MLS_KEY_SIZE));
 
   if (size >= sizeof(plain))
     _FH_RETURN_DEFER(FAITH_ERR_OVERFLOW);
   data[size++] = no_psks;
 
   _FH_CHECK_DEFER(faith_mls_hpke_seal(kp.init_key, "Welcome", encrypted_info,
-                                   ((faith_mls_span_t){data, size}), kem,
-                                   encrypted, sizeof(encrypted)));
+                                      ((faith_mls_span_t){data, size}), kem,
+                                      encrypted, sizeof(encrypted)));
   _FH_CHECK_DEFER(faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                                    reference, sizeof(reference)));
+                                       reference, sizeof(reference)));
   _FH_CHECK_DEFER(faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                                    kem, sizeof(kem)));
+                                       kem, sizeof(kem)));
   _FH_CHECK_DEFER(faith_mls_put_vector(out->data, sizeof(out->data), &out->size,
-                                    encrypted, size + FH_MLS_TAG_SIZE));
+                                       encrypted, size + FH_MLS_TAG_SIZE));
 
 defer:
   OPENSSL_cleanse(plain, sizeof(plain));
@@ -132,11 +140,10 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t _mls_welcome_decode_welcome(faith_mls_span_t   welcome,
-                                           const uint8_t  *wanted,
-                                           faith_mls_span_t  *info,
-                                           const uint8_t **kem,
-                                           faith_mls_span_t  *ciphertext) {
+static faith_status_code_t
+_mls_welcome_decode_welcome(faith_mls_span_t welcome, const uint8_t *wanted,
+                            faith_mls_span_t *info, const uint8_t **kem,
+                            faith_mls_span_t *ciphertext) {
   if (welcome.size > FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_OVERFLOW;
 
@@ -188,9 +195,9 @@ static faith_status_code_t _mls_welcome_decode_welcome(faith_mls_span_t   welcom
   return *kem ? FAITH_OK : FAITH_ERR_NOT_FOUND;
 }
 
-static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t   plain,
-                                           const uint8_t **joiner,
-                                           const uint8_t **path) {
+static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t plain,
+                                                       const uint8_t  **joiner,
+                                                       const uint8_t  **path) {
   size_t pos = 0, len;
   FAITH_DECODE_MLS_VECTOR_RETURN(plain.data, plain.size, pos, *joiner, len);
   if (len != FAITH_MLS_KEY_SIZE)
@@ -215,10 +222,10 @@ static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t   plain,
 }
 
 static faith_status_code_t _mls_welcome_read_tree(faith_mls_span_t  extensions,
-                                      faith_mls_tree_t *out) {
+                                                  faith_mls_tree_t *out) {
   faith_mls_span_t tree = {0};
   for (size_t pos = 0; pos < extensions.size;) {
-    uint16_t      kind;
+    uint16_t         kind;
     faith_mls_span_t value;
     FAITH_DECODE_U16_BE_RETURN(extensions.data, extensions.size, pos, kind);
     FAITH_DECODE_MLS_VECTOR_RETURN(extensions.data, extensions.size, pos,
@@ -239,8 +246,9 @@ static faith_status_code_t _mls_welcome_read_tree(faith_mls_span_t  extensions,
   return faith_mls_tree_decode(tree.data, tree.size, out);
 }
 
-static faith_status_code_t _mls_welcome_verify_leaves(const faith_mls_tree_t *tree,
-                                          faith_mls_span_t        group_id) {
+static faith_status_code_t
+_mls_welcome_verify_leaves(const faith_mls_tree_t *tree,
+                           faith_mls_span_t        group_id) {
   for (uint32_t i = 0; i < tree->leaf_count; i++) {
     const faith_mls_leaf_t *leaf = &tree->leaves[i];
     if (!leaf->size)
@@ -263,13 +271,15 @@ static faith_status_code_t _mls_welcome_verify_leaves(const faith_mls_tree_t *tr
   return FAITH_OK;
 }
 
-static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t *id,
-                                      const faith_auth_id_t         *inviter,
-                                      faith_mls_span_t info, const uint8_t *joiner,
-                                      uint32_t *signer, faith_mls_group_t *out) {
-  size_t           pos = 0;
+static faith_status_code_t
+_mls_welcome_read_info(const faith_conversation_id_t *id,
+                       const faith_auth_id_t *inviter, faith_mls_span_t info,
+                       const uint8_t *joiner, uint32_t *signer,
+                       faith_mls_group_t *out) {
+  size_t              pos = 0;
   faith_mls_context_t context;
-  _FH_CHECK_RETURN(faith_mls_context_decode(info.data, info.size, &pos, &context));
+  _FH_CHECK_RETURN(
+      faith_mls_context_decode(info.data, info.size, &pos, &context));
 
   if (context.group_id.size != sizeof(id->bytes) ||
       memcmp(context.group_id.data, id->bytes, sizeof(id->bytes)) ||
@@ -277,7 +287,7 @@ static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t 
       context.confirmed.size != FAITH_MLS_KEY_SIZE)
     return FAITH_ERR_INVALID;
 
-  const size_t  context_end = pos;
+  const size_t     context_end = pos;
   faith_mls_span_t extensions, confirmation, signature;
   FAITH_DECODE_MLS_VECTOR_RETURN(info.data, info.size, pos, extensions.data,
                                  extensions.size);
@@ -305,7 +315,7 @@ static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t 
 
   const faith_mls_span_t tbs = {info.data, tbs_end};
   _FH_CHECK_RETURN(faith_mls_verify(faith_mls_leaf_signature_key(leaf),
-                                 "GroupInfoTBS", tbs, signature.data));
+                                    "GroupInfoTBS", tbs, signature.data));
 
   uint8_t digest[FAITH_MLS_KEY_SIZE];
   _FH_CHECK_RETURN(
@@ -316,9 +326,10 @@ static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t 
   _FH_CHECK_RETURN(faith_mls_tree_validate(&out->tree));
   _FH_CHECK_RETURN(_mls_welcome_verify_leaves(&out->tree, context.group_id));
   const faith_mls_span_t encoded_context = {info.data, context_end};
+  _FH_CHECK_RETURN(faith_mls_epoch_secrets(joiner, zero, encoded_context,
+                                           out->secret, NULL));
   _FH_CHECK_RETURN(
-      faith_mls_epoch_secrets(joiner, zero, encoded_context, out->secret, NULL));
-  _FH_CHECK_RETURN(faith_mls_confirmation(out->secret, context.confirmed, digest));
+      faith_mls_confirmation(out->secret, context.confirmed, digest));
 
   if (CRYPTO_memcmp(digest, confirmation.data, sizeof(digest)))
     return FAITH_ERR_CRYPTO;
@@ -328,12 +339,12 @@ static faith_status_code_t _mls_welcome_read_info(const faith_conversation_id_t 
   memcpy(out->confirmed, context.confirmed.data, sizeof(out->confirmed));
 
   return faith_mls_interim_hash(context.confirmed, confirmation.data,
-                             out->interim);
+                                out->interim);
 }
 
-static faith_status_code_t _mls_welcome_select_leaf(const faith_mls_tree_t     *tree,
-                                        const faith_mls_join_key_t *key,
-                                        uint32_t                *out) {
+static faith_status_code_t
+_mls_welcome_select_leaf(const faith_mls_tree_t     *tree,
+                         const faith_mls_join_key_t *key, uint32_t *out) {
   faith_mls_leaf_t pending;
   _FH_CHECK_RETURN(faith_mls_package_leaf(key->package, &pending));
 
@@ -354,14 +365,14 @@ static faith_status_code_t _mls_welcome_select_leaf(const faith_mls_tree_t     *
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
-faith_status_code_t
-faith_mls_welcome_build(const faith_mls_group_t *next, const faith_mls_tree_t *proposed,
-                     const faith_mls_proposal_t *proposals, size_t count,
-                     const faith_mls_proposal_result_t *changes,
-                     const uint8_t                   joiner[FAITH_MLS_KEY_SIZE],
-                     const uint8_t welcome[FAITH_MLS_KEY_SIZE],
-                     const uint8_t confirmation[FAITH_MLS_KEY_SIZE],
-                     const faith_mls_path_secrets_t *path, faith_mls_buffer_t *out) {
+faith_status_code_t faith_mls_welcome_build(
+    const faith_mls_group_t *next, const faith_mls_tree_t *proposed,
+    const faith_mls_proposal_t *proposals, size_t count,
+    const faith_mls_proposal_result_t *changes,
+    const uint8_t                      joiner[FAITH_MLS_KEY_SIZE],
+    const uint8_t                      welcome[FAITH_MLS_KEY_SIZE],
+    const uint8_t                      confirmation[FAITH_MLS_KEY_SIZE],
+    const faith_mls_path_secrets_t *path, faith_mls_buffer_t *out) {
   faith_mls_buffer_t info, encrypted, entries;
   _FH_CHECK_RETURN(_mls_welcome_encode_info(next, confirmation, &info));
   _FH_CHECK_RETURN(_mls_welcome_protect_info(
@@ -377,12 +388,13 @@ faith_mls_welcome_build(const faith_mls_group_t *next, const faith_mls_tree_t *p
     const uint8_t *shared = NULL;
     if (path) {
       shared = faith_mls_path_share(proposed, next->local.leaf,
-                                 changes->added_leaf[i], path);
+                                    changes->added_leaf[i], path);
       if (!shared)
         return FAITH_ERR_INVALID;
     }
 
-    _FH_CHECK_RETURN(_mls_welcome_entry(&proposals[i], context, joiner, shared, &entries));
+    _FH_CHECK_RETURN(
+        _mls_welcome_entry(&proposals[i], context, joiner, shared, &entries));
   }
 
   size_t       pos = 0;
@@ -392,45 +404,47 @@ faith_mls_welcome_build(const faith_mls_group_t *next, const faith_mls_tree_t *p
   FAITH_ENCODE_U16_BE_RETURN(out->data, cap, pos, FAITH_MLS_CIPHER_SUITE);
   _FH_CHECK_RETURN(
       faith_mls_put_vector(out->data, cap, &pos, entries.data, entries.size));
-  _FH_CHECK_RETURN(
-      faith_mls_put_vector(out->data, cap, &pos, encrypted.data, encrypted.size));
+  _FH_CHECK_RETURN(faith_mls_put_vector(out->data, cap, &pos, encrypted.data,
+                                        encrypted.size));
   out->size = pos;
 
   return FAITH_OK;
 }
 
 faith_status_code_t faith_mls_group_join(const faith_conversation_id_t *id,
-                                      const faith_auth_id_t         *inviter,
-                                      const faith_mls_join_key_t       *key,
-                                      faith_mls_span_t                  welcome,
-                                      faith_mls_group_t                *out) {
+                                         const faith_auth_id_t         *inviter,
+                                         const faith_mls_join_key_t    *key,
+                                         faith_mls_span_t               welcome,
+                                         faith_mls_group_t             *out) {
   if (!id || !inviter || !key || !out)
     return FAITH_ERR_INVALID;
 
   uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE];
   _FH_CHECK_RETURN(
       faith_mls_keypackage_reference(key->package, sizeof(key->package), ref));
-  faith_mls_span_t  encrypted, entry;
-  const uint8_t *kem = NULL;
-  _FH_CHECK_RETURN(_mls_welcome_decode_welcome(welcome, ref, &encrypted, &kem, &entry));
+  faith_mls_span_t encrypted, entry;
+  const uint8_t   *kem = NULL;
+  _FH_CHECK_RETURN(
+      _mls_welcome_decode_welcome(welcome, ref, &encrypted, &kem, &entry));
 
   uint8_t             plain[2 * (1 + FAITH_MLS_KEY_SIZE) + 2];
   uint8_t             secret[FAITH_MLS_KEY_SIZE];
   const uint8_t      *joiner, *path = NULL;
-  faith_mls_group_t      staged;
-  faith_mls_buffer_t     info;
+  faith_mls_group_t   staged;
+  faith_mls_buffer_t  info;
   faith_status_code_t _fh_result = FAITH_OK;
-  _FH_CHECK_DEFER(faith_mls_hpke_open(key->init, kem, "Welcome", encrypted, entry,
-                                   plain, sizeof(plain)));
+  _FH_CHECK_DEFER(faith_mls_hpke_open(key->init, kem, "Welcome", encrypted,
+                                      entry, plain, sizeof(plain)));
   _FH_CHECK_DEFER(_mls_welcome_decode_secrets(
-      ((faith_mls_span_t){plain, entry.size - FH_MLS_TAG_SIZE}), &joiner, &path));
+      ((faith_mls_span_t){plain, entry.size - FH_MLS_TAG_SIZE}), &joiner,
+      &path));
   _FH_CHECK_DEFER(faith_mls_epoch_secrets(joiner, zero, empty, NULL, secret));
   _FH_CHECK_DEFER(_mls_welcome_protect_info(false, secret, encrypted, &info));
 
   uint32_t signer, leaf;
-  _FH_CHECK_DEFER(_mls_welcome_read_info(id, inviter,
-                             ((faith_mls_span_t){info.data, info.size}), joiner,
-                             &signer, &staged));
+  _FH_CHECK_DEFER(_mls_welcome_read_info(
+      id, inviter, ((faith_mls_span_t){info.data, info.size}), joiner, &signer,
+      &staged));
   _FH_CHECK_DEFER(_mls_welcome_select_leaf(&staged.tree, key, &leaf));
 
   if (leaf == signer)

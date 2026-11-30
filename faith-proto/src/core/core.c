@@ -20,9 +20,7 @@ inline uint8_t faith_version_minor(uint16_t v) {
   return (uint8_t)((v >> 6) & 0x1f);
 }
 
-inline uint8_t faith_version_patch(uint16_t v) {
-  return (uint8_t)(v & 0x3f);
-}
+inline uint8_t faith_version_patch(uint16_t v) { return (uint8_t)(v & 0x3f); }
 const char    *faith_status_code_name(faith_status_code_t code) {
   switch (code) {
 #define X(name, value)                                                         \
