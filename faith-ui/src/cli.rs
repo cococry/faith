@@ -29,6 +29,10 @@ pub struct Cli {
     #[arg(long)]
     pub profile: Option<std::path::PathBuf>,
 
+    /// Enable experimental MLS invitation delivery.
+    #[arg(long)]
+    pub mls: bool,
+
     #[arg(long, value_enum, default_value_t = PlatformBackend::Auto)]
     pub platform: PlatformBackend,
 

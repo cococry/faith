@@ -36,6 +36,15 @@ fn main() {
         .include(root.join("third_party"))
         .file(client.join("src/client.c"))
         .file(client.join("src/mls.c"))
+        .file(client.join("src/mls_crypto.c"))
+        .file(client.join("src/mls_epoch.c"))
+        .file(client.join("src/mls_group.c"))
+        .file(client.join("src/mls_session.c"))
+        .file(client.join("src/mls_path.c"))
+        .file(client.join("src/mls_proposal.c"))
+        .file(client.join("src/mls_tree.c"))
+        .file(client.join("src/mls_welcome.c"))
+        .file(client.join("src/mls_wire.c"))
         .flag_if_supported("-std=gnu11")
         .flag_if_supported("-Wno-unused-function");
     for dir in [proto.join("src/codec"), proto.join("src/core")] {
