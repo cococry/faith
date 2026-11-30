@@ -2,6 +2,10 @@
 #include <sys/time.h>
 #include <time.h>
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 inline uint16_t faith_version_pack(uint8_t major, uint8_t minor,
                                    uint8_t patch) {
   return ((uint16_t)(major & 0x1f) << 11) | ((uint16_t)(minor & 0x1f) << 6) |
@@ -16,7 +20,9 @@ inline uint8_t faith_version_minor(uint16_t v) {
   return (uint8_t)((v >> 6) & 0x1f);
 }
 
-inline uint8_t faith_version_patch(uint16_t v) { return (uint8_t)(v & 0x3f); }
+inline uint8_t faith_version_patch(uint16_t v) {
+  return (uint8_t)(v & 0x3f);
+}
 const char    *faith_status_code_name(faith_status_code_t code) {
   switch (code) {
 #define X(name, value)                                                         \
@@ -44,7 +50,7 @@ faith_status_code_t faith_id128_to_hex(const uint8_t bytes[16], char out[33]) {
   if (!out || !bytes)
     return FAITH_ERR_INVALID;
 
-  for (size_t i = 0; i < 16; ++i) {
+  for (size_t i = 0; i < 16; i++) {
     int written = snprintf(out + (i * 2), 3, "%02x", bytes[i]);
 
     if (written != 2)

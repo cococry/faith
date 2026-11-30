@@ -1,5 +1,9 @@
 #include "codec/envelopes.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 const char *faith_envelope_name(faith_envelope_type_t env) {
   switch (env) {
 #define X(name, value)                                                         \

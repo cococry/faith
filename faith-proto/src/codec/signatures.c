@@ -2,6 +2,10 @@
 
 #include "codec/helpers.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_gen_sign_buf_hello_handshake(
     uint8_t *out_buf, size_t *out_size, size_t buf_cap_in_bytes,
     const faith_signature_hello_handshake_t *in) {

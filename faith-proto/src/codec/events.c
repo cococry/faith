@@ -1,5 +1,9 @@
 #include "codec/events.h"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_encode_event_conversation_created(
     uint8_t *out_buf, faith_body_size_t *out_size, size_t buf_cap_in_bytes,
     const faith_event_conversation_created_t *in) {

@@ -2,6 +2,10 @@
 
 #include <stdlib.h>
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_write_u16_be(uint8_t *out_buf, uint16_t val) {
   if (!out_buf)
     return FAITH_ERR_INVALID;

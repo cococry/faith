@@ -22,7 +22,8 @@ typedef struct {
 typedef enum {
   FAITH_MLS_ADD,
   FAITH_MLS_REMOVE,
-  FAITH_MLS_PROPOSAL_REFERENCE
+  FAITH_MLS_PROPOSAL_REFERENCE,
+  FAITH_MLS_UPDATE
 } faith_mls_change_kind_t;
 
 typedef struct {
@@ -70,6 +71,7 @@ typedef struct {
 faith_status_code_t
 faith_mls_keypackage_encode(uint8_t *out, size_t cap, size_t *out_size,
                             const faith_mls_keypackage_t *keypackage);
+
 faith_status_code_t faith_mls_keypackage_decode(const uint8_t *data,
                                                 size_t size,
                                                 faith_mls_keypackage_t *out);

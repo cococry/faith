@@ -458,9 +458,13 @@
   } while (0)
 
 faith_status_code_t faith_write_u16_be(uint8_t *out_buf, uint16_t val);
+
 faith_status_code_t faith_write_u32_be(uint8_t *out_buf, uint32_t val);
+
 faith_status_code_t faith_write_u64_be(uint8_t *out_buf, uint64_t val);
 
 uint16_t faith_read_u16_be(const uint8_t *p);
+
 uint32_t faith_read_u32_be(const uint8_t *p);
+
 uint64_t faith_read_u64_be(const uint8_t *p);

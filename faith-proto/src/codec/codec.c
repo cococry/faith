@@ -8,6 +8,10 @@
 
 #define _MODULE_NAME "codec/protocol"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_encode_frame(uint8_t *out_buf, size_t *out_size,
                                        size_t               buf_cap_in_bytes,
                                        const faith_frame_t *in) {

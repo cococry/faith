@@ -3,6 +3,10 @@
 
 #include <string.h>
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t faith_group_encode(uint8_t *out, size_t cap, size_t *size,
                                        const faith_group_packet_t *p) {
   if (!out || !size || !p || p->format != FAITH_GROUP_PLAINTEXT_V1 ||

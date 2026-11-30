@@ -87,7 +87,7 @@ typedef struct {
                    sizeof(uint32_t) /* result */                               \
   )
 
-#define FAITH_COMMAND_PAYLOAD_SIZE_MAX 8192
+#define FAITH_COMMAND_PAYLOAD_SIZE_MAX 16384
 
 #define FAITH_ENVL_CTS_COMMAND_BODY_SIZE_MAX                                   \
   _FAITH_BODY_SIZE(FAITH_ENVL_CTS_COMMAND_BODY_SIZE_FIXED +                    \
@@ -134,5 +134,7 @@ faith_decode_cmd_create_conversation(const uint8_t    *payload,
                                      faith_cmd_create_converstation_t *out);
 
 const char *faith_command_type_name(faith_command_type_t type);
+
 const char *faith_command_result_name(faith_command_result_t res);
+
 const char *faith_command_result_err_name(faith_command_result_err_t err);
