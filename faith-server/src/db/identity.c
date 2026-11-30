@@ -1,8 +1,8 @@
 #include "identity.h"
 
-static bool _command(faith_db_t *db, const char *sql);
+static bool _identity_command(faith_db_t *db, const char *sql);
 
-static bool _command(faith_db_t *db, const char *sql) {
+static bool _identity_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
   bool      ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
@@ -10,15 +10,19 @@ static bool _command(faith_db_t *db, const char *sql) {
   return ok;
 }
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t db_identity_resolve(faith_db_t        *db,
                                         db_identity_job_t *job) {
   if (!db || !db->conn || !job)
     return FAITH_ERR_INVALID;
 
-  if (!_command(db, "BEGIN") ||
-      !_command(db, "SET LOCAL statement_timeout = '3000ms'") ||
-      !_command(db, "SET LOCAL lock_timeout = '2000ms'")) {
-    _command(db, "ROLLBACK");
+  if (!_identity_command(db, "BEGIN") ||
+      !_identity_command(db, "SET LOCAL statement_timeout = '3000ms'") ||
+      !_identity_command(db, "SET LOCAL lock_timeout = '2000ms'")) {
+    _identity_command(db, "ROLLBACK");
 
     return FAITH_ERR_IO;
   }
@@ -115,10 +119,10 @@ done:
   PQclear(res);
 
   if (rc == FAITH_OK) {
-    if (!_command(db, "COMMIT"))
+    if (!_identity_command(db, "COMMIT"))
       rc = FAITH_ERR_IO;
   } else {
-    _command(db, "ROLLBACK");
+    _identity_command(db, "ROLLBACK");
   }
 
   return rc;

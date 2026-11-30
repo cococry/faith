@@ -2,6 +2,10 @@
 
 #define _MODULE_NAME "db/conn"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t db_connect(const char *connection_str, faith_db_t *o_db) {
   if (!o_db || !connection_str)
     return FAITH_ERR_INVALID;

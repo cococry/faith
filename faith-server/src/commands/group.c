@@ -28,17 +28,17 @@ typedef struct {
   db_events_job_t   *events;
 } conversation_job_t;
 
-static bool                _command(faith_db_t *db, const char *sql);
-static faith_status_code_t _check_approvals(faith_db_t *db,
+static bool                _group_command(faith_db_t *db, const char *sql);
+static faith_status_code_t _group_check_approvals(faith_db_t *db,
                                             const conversation_job_t *job);
-static faith_status_code_t _remove_members(faith_db_t *db,
+static faith_status_code_t _group_remove_members(faith_db_t *db,
                                            const conversation_job_t *job);
-static faith_status_code_t _stamp_message(conversation_job_t *job);
-static faith_status_code_t _create(faith_db_t *db, void *data);
-static void _complete(void *owner, void *data, faith_status_code_t status);
-static void _destroy(void *data);
+static faith_status_code_t _group_stamp_message(conversation_job_t *job);
+static faith_status_code_t _group_create(faith_db_t *db, void *data);
+static void _group_complete(void *owner, void *data, faith_status_code_t status);
+static void _group_destroy(void *data);
 
-static bool _command(faith_db_t *db, const char *sql) {
+static bool _group_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
   bool      ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
@@ -46,7 +46,7 @@ static bool _command(faith_db_t *db, const char *sql) {
   return ok;
 }
 
-static faith_status_code_t _check_approvals(faith_db_t *db,
+static faith_status_code_t _group_check_approvals(faith_db_t *db,
                                             const conversation_job_t *job) {
   if (job->kind == FAITH_GROUP_CREATE)
     _FH_CHECK_RETURN(conv_claim(db, job->conversation_id, &job->owner, NULL, false));
@@ -85,7 +85,7 @@ static faith_status_code_t _check_approvals(faith_db_t *db,
   return rc;
 }
 
-static faith_status_code_t _remove_members(faith_db_t *db,
+static faith_status_code_t _group_remove_members(faith_db_t *db,
                                            const conversation_job_t *job) {
   char revision[21];
   snprintf(revision, sizeof(revision), "%" PRIu64, job->revision);
@@ -121,7 +121,7 @@ static faith_status_code_t _remove_members(faith_db_t *db,
   return ok ? FAITH_OK : FAITH_ERR_IO;
 }
 
-static faith_status_code_t _stamp_message(conversation_job_t *job) {
+static faith_status_code_t _group_stamp_message(conversation_job_t *job) {
   struct timespec now;
 
   if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec <= 0)
@@ -134,19 +134,19 @@ static faith_status_code_t _stamp_message(conversation_job_t *job) {
   return FAITH_OK;
 }
 
-static faith_status_code_t _create(faith_db_t *db, void *data) {
+static faith_status_code_t _group_create(faith_db_t *db, void *data) {
   conversation_job_t *job = data;
 
-  if (!_command(db, "BEGIN"))
+  if (!_group_command(db, "BEGIN"))
     return FAITH_ERR_IO;
 
-  faith_status_code_t rc = _check_approvals(db, job);
+  faith_status_code_t rc = _group_check_approvals(db, job);
 
   if (rc == FAITH_OK) {
     if (job->kind == FAITH_GROUP_MESSAGE)
-      rc = _stamp_message(job);
+      rc = _group_stamp_message(job);
     else
-      rc = _remove_members(db, job);
+      rc = _group_remove_members(db, job);
   }
 
   for (size_t target = 0; target < job->n_targets && rc == FAITH_OK; target++) {
@@ -181,17 +181,17 @@ static faith_status_code_t _create(faith_db_t *db, void *data) {
   }
 
   if (rc == FAITH_OK) {
-    if (!_command(db, "COMMIT")) {
+    if (!_group_command(db, "COMMIT")) {
       job->uncertain = true;
       rc = FAITH_ERR_IO;
     }
-  } else if (!_command(db, "ROLLBACK"))
+  } else if (!_group_command(db, "ROLLBACK"))
     job->uncertain = true;
 
   return rc;
 }
 
-static void _complete(void *owner, void *data, faith_status_code_t status) {
+static void _group_complete(void *owner, void *data, faith_status_code_t status) {
   server_state_t     *s = owner;
   conversation_job_t *job = data;
 
@@ -219,12 +219,16 @@ static void _complete(void *owner, void *data, faith_status_code_t status) {
                                           : FAITH_COMMAND_RESULT_REJECTED);
 }
 
-static void _destroy(void *data) {
+static void _group_destroy(void *data) {
   conversation_job_t *job = data;
   arrfree(job->events);
   free(job->payload);
   free(job);
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t
 conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
@@ -342,12 +346,12 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   memcpy(job->payload + FAITH_GROUP_EVENT_SENDER_SIZE, cmd->payload + offset,
          cmd->payload_size - offset);
   db_async_job_t task = {
-      .run = _create, .complete = _complete, .destroy = _destroy, .data = job};
+      .run = _group_create, .complete = _group_complete, .destroy = _group_destroy, .data = job};
 
   faith_status_code_t rc = db_async_submit(&s->db_pool, &task);
 
   if (rc != FAITH_OK)
-    _destroy(job);
+    _group_destroy(job);
 
   return rc;
 }

@@ -27,24 +27,24 @@ typedef struct {
   db_events_job_t        *events;
 } conversation_job_t;
 
-static bool _command(faith_db_t *db, const char *sql);
-static faith_status_code_t _record_request(faith_db_t *db,
+static bool _conversation_command(faith_db_t *db, const char *sql);
+static faith_status_code_t _conversation_record_request(faith_db_t *db,
                                           conversation_job_t *job, bool *notify);
-static faith_status_code_t _record_response(faith_db_t *db,
+static faith_status_code_t _conversation_record_response(faith_db_t *db,
                                            conversation_job_t *job, bool *notify);
-static faith_status_code_t _queue_event(faith_db_t *db, conversation_job_t *job,
+static faith_status_code_t _conversation_queue_event(faith_db_t *db, conversation_job_t *job,
                                         const faith_auth_id_t *target,
                                         faith_event_codec_type_t type,
                                         const uint8_t *payload, size_t size);
-static faith_status_code_t _disclose(faith_db_t *db, conversation_job_t *job);
-static faith_status_code_t _run(faith_db_t *db, void *data);
-static void _complete(void *owner, void *data, faith_status_code_t status);
-static void _destroy(void *data);
-static faith_status_code_t _submit(server_state_t *s, client_conn_t *cl,
+static faith_status_code_t _conversation_disclose(faith_db_t *db, conversation_job_t *job);
+static faith_status_code_t _conversation_run(faith_db_t *db, void *data);
+static void _conversation_complete(void *owner, void *data, faith_status_code_t status);
+static void _conversation_destroy(void *data);
+static faith_status_code_t _conversation_submit(server_state_t *s, client_conn_t *cl,
                                    const faith_envl_cts_command_t *cmd,
                                    const faith_auth_id_t *peer);
 
-static bool _command(faith_db_t *db, const char *sql) {
+static bool _conversation_command(faith_db_t *db, const char *sql) {
   PGresult *res = PQexec(db->conn, sql);
   bool      ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
@@ -52,7 +52,7 @@ static bool _command(faith_db_t *db, const char *sql) {
   return ok;
 }
 
-static faith_status_code_t _record_request(faith_db_t *db,
+static faith_status_code_t _conversation_record_request(faith_db_t *db,
                                           conversation_job_t *job, bool *notify) {
   _FH_CHECK_RETURN(conv_claim(db, job->conversation.bytes, &job->owner,
                              &job->force, job->force || job->disclose));
@@ -119,7 +119,7 @@ static faith_status_code_t _record_request(faith_db_t *db,
   return rc;
 }
 
-static faith_status_code_t _record_response(faith_db_t *db,
+static faith_status_code_t _conversation_record_response(faith_db_t *db,
                                            conversation_job_t *job, bool *notify) {
   const char *force = job->force ? "true" : "false";
   const char *conversation = (const char *)job->conversation.bytes;
@@ -188,7 +188,7 @@ static faith_status_code_t _record_response(faith_db_t *db,
   return rc;
 }
 
-static faith_status_code_t _queue_event(faith_db_t *db, conversation_job_t *job,
+static faith_status_code_t _conversation_queue_event(faith_db_t *db, conversation_job_t *job,
                                         const faith_auth_id_t *target,
                                         faith_event_codec_type_t type,
                                         const uint8_t *payload, size_t size) {
@@ -227,7 +227,7 @@ static faith_status_code_t _queue_event(faith_db_t *db, conversation_job_t *job,
   return rc;
 }
 
-static faith_status_code_t _disclose(faith_db_t *db, conversation_job_t *job) {
+static faith_status_code_t _conversation_disclose(faith_db_t *db, conversation_job_t *job) {
   const char *values[] = {(const char *)job->conversation.bytes,
                           (const char *)job->recipient.bytes};
   const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE};
@@ -284,7 +284,7 @@ static faith_status_code_t _disclose(faith_db_t *db, conversation_job_t *job) {
     }
 
     if (username_size)
-      rc = _queue_event(db, job, &member, FAITH_EVENT_CONVERSATION_USERNAMES,
+      rc = _conversation_queue_event(db, job, &member, FAITH_EVENT_CONVERSATION_USERNAMES,
                         newcomer, FAITH_CONVERSATION_ID_SIZE +
                                       FAITH_CONVERSATION_USERNAME_ENTRY_FIXED + username_size);
   }
@@ -292,22 +292,22 @@ static faith_status_code_t _disclose(faith_db_t *db, conversation_job_t *job) {
   PQclear(res);
 
   if (rc == FAITH_OK && used > FAITH_CONVERSATION_ID_SIZE)
-    rc = _queue_event(db, job, &job->recipient, FAITH_EVENT_CONVERSATION_USERNAMES,
+    rc = _conversation_queue_event(db, job, &job->recipient, FAITH_EVENT_CONVERSATION_USERNAMES,
                       disclosed, used);
 
   return rc;
 }
 
-static faith_status_code_t _run(faith_db_t *db, void *data) {
+static faith_status_code_t _conversation_run(faith_db_t *db, void *data) {
   conversation_job_t *job = data;
 
-  if (!_command(db, "BEGIN"))
+  if (!_conversation_command(db, "BEGIN"))
     return FAITH_ERR_IO;
 
   bool request = job->type == FAITH_COMMAND_CONVERSATION_REQUEST;
   bool notify = false;
-  faith_status_code_t rc = request ? _record_request(db, job, &notify)
-                                   : _record_response(db, job, &notify);
+  faith_status_code_t rc = request ? _conversation_record_request(db, job, &notify)
+                                   : _conversation_record_response(db, job, &notify);
 
   if (rc == FAITH_OK && notify) {
     const faith_auth_id_t *target = request ? &job->recipient : &job->owner;
@@ -322,7 +322,7 @@ static faith_status_code_t _run(faith_db_t *db, void *data) {
       size = FAITH_CONVERSATION_POLICY_REQUEST_SIZE;
     }
 
-    rc = _queue_event(db, job, target,
+    rc = _conversation_queue_event(db, job, target,
                       request ? FAITH_EVENT_CONVERSATION_REQUEST
                               : FAITH_EVENT_CONVERSATION_RESPONSE,
                       job->payload, size);
@@ -335,28 +335,28 @@ static faith_status_code_t _run(faith_db_t *db, void *data) {
       memcpy(disclosure, job->payload, FAITH_CONVERSATION_REQUEST_SIZE);
       disclosure[FAITH_CONVERSATION_REQUEST_SIZE] = name_size;
       memcpy(disclosure + FAITH_CONVERSATION_REQUEST_SIZE + 1, job->username, name_size);
-      rc = _queue_event(db, job, target, FAITH_EVENT_CONVERSATION_USERNAMES,
+      rc = _conversation_queue_event(db, job, target, FAITH_EVENT_CONVERSATION_USERNAMES,
                         disclosure, FAITH_CONVERSATION_REQUEST_SIZE + 1 + name_size);
     }
 
     if (rc == FAITH_OK && !request && job->accepted)
-      rc = _disclose(db, job);
+      rc = _conversation_disclose(db, job);
   }
 
   if (rc == FAITH_OK) {
-    if (!_command(db, "COMMIT")) {
+    if (!_conversation_command(db, "COMMIT")) {
       job->uncertain = true;
       rc = FAITH_ERR_IO;
     }
 
-  } else if (!_command(db, "ROLLBACK")) {
+  } else if (!_conversation_command(db, "ROLLBACK")) {
     job->uncertain = true;
   }
 
   return rc;
 }
 
-static void _complete(void *owner, void *data, faith_status_code_t status) {
+static void _conversation_complete(void *owner, void *data, faith_status_code_t status) {
   server_state_t *s = owner;
   conversation_job_t *job = data;
 
@@ -383,7 +383,7 @@ static void _complete(void *owner, void *data, faith_status_code_t status) {
                          : FAITH_COMMAND_RESULT_REJECTED);
 }
 
-static void _destroy(void *data) {
+static void _conversation_destroy(void *data) {
   conversation_job_t *job = data;
   for (size_t i = 0; i < arrlenu(job->events); i++)
     free(job->events[i].event.data);
@@ -392,7 +392,7 @@ static void _destroy(void *data) {
   free(job);
 }
 
-static faith_status_code_t _submit(server_state_t *s, client_conn_t *cl,
+static faith_status_code_t _conversation_submit(server_state_t *s, client_conn_t *cl,
                                    const faith_envl_cts_command_t *cmd,
                                    const faith_auth_id_t *peer) {
   conversation_job_t *job = calloc(1, sizeof(*job));
@@ -431,14 +431,18 @@ static faith_status_code_t _submit(server_state_t *s, client_conn_t *cl,
       : job->accepted;
 
   db_async_job_t task = {
-      .run = _run, .complete = _complete, .destroy = _destroy, .data = job};
+      .run = _conversation_run, .complete = _conversation_complete, .destroy = _conversation_destroy, .data = job};
   faith_status_code_t rc = db_async_submit(&s->db_pool, &task);
 
   if (rc != FAITH_OK)
-    _destroy(job);
+    _conversation_destroy(job);
 
   return rc;
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t
 conv_claim(faith_db_t *db, const uint8_t id[FAITH_CONVERSATION_ID_SIZE],
@@ -495,7 +499,7 @@ conv_handle_conversation_request(server_state_t *s, client_conn_t *cl,
   if (faith_client_id_equal(recipient, cl->ident.auth_id))
     return FAITH_ERR_INVALID;
 
-  return _submit(s, cl, cmd, &recipient);
+  return _conversation_submit(s, cl, cmd, &recipient);
 }
 
 faith_status_code_t
@@ -542,5 +546,5 @@ conv_handle_conversation_response(server_state_t *s, client_conn_t *cl,
   memcpy(owner.bytes, cmd->payload + FAITH_CONVERSATION_ID_SIZE,
          FAITH_AUTH_ID_SIZE);
 
-  return _submit(s, cl, cmd, &owner);
+  return _conversation_submit(s, cl, cmd, &owner);
 }

@@ -30,4 +30,5 @@ typedef struct {
 } db_events_job_t;
 
 faith_status_code_t db_events_repo_execute(faith_db_t *db, void *data);
+
 void                db_events_repo_destroy(void *data);

@@ -3,9 +3,9 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-static void *_run(void *arg);
+static void *_helpers_run(void *arg);
 
-static void *_run(void *arg) {
+static void *_helpers_run(void *arg) {
   db_async_pool_t *worker = arg;
   faith_db_t       db = {0};
 
@@ -69,6 +69,10 @@ static void *_run(void *arg) {
   return NULL;
 }
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t db_async_init(db_async_pool_t *worker,
                                   const char      *connection_str) {
   if (!worker || !connection_str)
@@ -89,7 +93,7 @@ faith_status_code_t db_async_init(db_async_pool_t *worker,
     goto fail;
   }
 
-  if (pthread_create(&worker->thread, NULL, _run, worker) != 0) {
+  if (pthread_create(&worker->thread, NULL, _helpers_run, worker) != 0) {
     pthread_cond_destroy(&worker->ready);
     pthread_mutex_destroy(&worker->mutex);
     goto fail;

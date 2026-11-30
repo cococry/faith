@@ -14,23 +14,23 @@
 #define _MODULE_NAME "delivery/events"
 
 static faith_status_code_t
-_queue_event_online_user(server_state_t *s, client_conn_t *cl,
+_events_queue_event_online_user(server_state_t *s, client_conn_t *cl,
                          const faith_envl_stc_event_t *event);
 
 static faith_status_code_t
-_queue_event_batch_envl(server_state_t *s, client_conn_t *cl,
+_events_queue_event_batch_envl(server_state_t *s, client_conn_t *cl,
                         const faith_envl_stc_event_batch_t *batch_envl);
 
-static faith_status_code_t _open_stream(server_state_t *s, client_conn_t *cl,
+static faith_status_code_t _events_open_stream(server_state_t *s, client_conn_t *cl,
                                         client_device_session_data_t *sess);
 
-static void                _event_complete(void *owner, void *data,
+static void                _events_event_complete(void *owner, void *data,
                                            faith_status_code_t status);
-static faith_status_code_t _submit_event(server_state_t  *s,
+static faith_status_code_t _events_submit_event(server_state_t  *s,
                                          db_events_job_t *job);
 
 static faith_status_code_t
-_queue_event_online_user(server_state_t *s, struct client_conn_t *cl,
+_events_queue_event_online_user(server_state_t *s, struct client_conn_t *cl,
                          const faith_envl_stc_event_t *event) {
   if (!s || !cl || !event)
     return FAITH_ERR_INVALID;
@@ -61,7 +61,7 @@ defer:
 }
 
 static faith_status_code_t
-_queue_event_batch_envl(server_state_t *s, struct client_conn_t *cl,
+_events_queue_event_batch_envl(server_state_t *s, struct client_conn_t *cl,
                         const faith_envl_stc_event_batch_t *batch_envl) {
   if (!batch_envl)
     return FAITH_ERR_INVALID;
@@ -94,7 +94,7 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t _open_stream(server_state_t *s, client_conn_t *cl,
+static faith_status_code_t _events_open_stream(server_state_t *s, client_conn_t *cl,
                                         client_device_session_data_t *sess) {
   if (auth_handshake_ready(s, cl, &cl->ident.auth_id, &cl->ident.device_id) !=
       FAITH_OK) {
@@ -123,7 +123,7 @@ static faith_status_code_t _open_stream(server_state_t *s, client_conn_t *cl,
   return FAITH_OK;
 }
 
-static void _event_complete(void *owner, void *data,
+static void _events_event_complete(void *owner, void *data,
                             faith_status_code_t status) {
   server_state_t  *s = owner;
   db_events_job_t *job = data;
@@ -192,7 +192,7 @@ static void _event_complete(void *owner, void *data,
                                 .device_id = job->device_id,
                                 .event = *event};
 
-      _event_complete(s, &insert, FAITH_OK);
+      _events_event_complete(s, &insert, FAITH_OK);
     }
 
     return;
@@ -236,7 +236,7 @@ static void _event_complete(void *owner, void *data,
 
     sess->events_loaded = true;
 
-    if (_open_stream(s, cl, sess) != FAITH_OK)
+    if (_events_open_stream(s, cl, sess) != FAITH_OK)
       cl->closing = 1;
 
   } else if (job->operation == DB_EVENTS_INSERT) {
@@ -253,7 +253,7 @@ static void _event_complete(void *owner, void *data,
           sync->device_id = job->device_id;
           sync->event.seq_num = sess->inbox.next_seq;
 
-          if (_submit_event(s, sync) == FAITH_OK)
+          if (_events_submit_event(s, sync) == FAITH_OK)
             sess->sync_pending = true;
         }
       }
@@ -279,7 +279,7 @@ static void _event_complete(void *owner, void *data,
         !cl->close_after_flush) {
       if (cl->event_send_next == job->event.seq_num &&
           cl->conn.out.size < 131072) {
-        if (_queue_event_online_user(s, cl, &job->event) == FAITH_OK) {
+        if (_events_queue_event_online_user(s, cl, &job->event) == FAITH_OK) {
           cl->event_send_next = job->event.seq_num + 1;
           cl->event_last_sent = job->event.seq_num;
         }
@@ -296,10 +296,10 @@ static void _event_complete(void *owner, void *data,
   }
 }
 
-static faith_status_code_t _submit_event(server_state_t  *s,
+static faith_status_code_t _events_submit_event(server_state_t  *s,
                                          db_events_job_t *job) {
   db_async_job_t task = {.run = db_events_repo_execute,
-                         .complete = _event_complete,
+                         .complete = _events_event_complete,
                          .destroy = db_events_repo_destroy,
                          .data = job};
 
@@ -310,6 +310,10 @@ static faith_status_code_t _submit_event(server_state_t  *s,
 
   return rc;
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t delivery_queue_event(server_state_t          *s,
                                          const faith_auth_id_t   *auth_id,
@@ -356,7 +360,7 @@ faith_status_code_t delivery_queue_event(server_state_t          *s,
     memcpy(job->event.data, data, data_size);
   }
 
-  return _submit_event(s, job);
+  return _events_submit_event(s, job);
 }
 
 faith_status_code_t delivery_load_events(server_state_t *s, client_conn_t *cl) {
@@ -368,7 +372,7 @@ faith_status_code_t delivery_load_events(server_state_t *s, client_conn_t *cl) {
     return FAITH_ERR_NOT_FOUND;
 
   if (sess->events_loaded)
-    return _open_stream(s, cl, sess);
+    return _events_open_stream(s, cl, sess);
 
   db_events_job_t *job = calloc(1, sizeof(*job));
 
@@ -379,7 +383,7 @@ faith_status_code_t delivery_load_events(server_state_t *s, client_conn_t *cl) {
   job->auth_id = cl->ident.auth_id;
   job->device_id = cl->ident.device_id;
   job->client_id = cl->conn.id;
-  _FH_CHECK_RETURN(_submit_event(s, job));
+  _FH_CHECK_RETURN(_events_submit_event(s, job));
   server_set_client_state(s, cl, CLIENT_WAIT_FOR_EVENTS);
 
   return FAITH_OK;
@@ -435,7 +439,7 @@ faith_status_code_t delivery_queue_pending_events(server_state_t *s,
   faith_envl_stc_event_batch_t batch = {
       .events = events, .n_events = fitting, .events_data_size = data_size};
 
-  _FH_CHECK_RETURN(_queue_event_batch_envl(s, cl, &batch));
+  _FH_CHECK_RETURN(_events_queue_event_batch_envl(s, cl, &batch));
   cl->event_last_sent = events[fitting - 1].seq_num;
   cl->event_send_next = cl->event_last_sent + 1;
 
@@ -482,12 +486,12 @@ faith_status_code_t delivery_handle_event_acked(server_state_t   *s,
   job->device_id = cl->ident.device_id;
   job->event.seq_num = ack.seq_num;
 
-  return _submit_event(s, job);
+  return _events_submit_event(s, job);
 }
 
 void delivery_event_complete(server_state_t *s, db_events_job_t *job,
                              faith_status_code_t status) {
-  _event_complete(s, job, status);
+  _events_event_complete(s, job, status);
 }
 
 void delivery_expire_events(server_state_t *s) {
@@ -501,7 +505,7 @@ void delivery_expire_events(server_state_t *s) {
 
   job->operation = DB_EVENTS_EXPIRE;
 
-  if (_submit_event(s, job) == FAITH_OK)
+  if (_events_submit_event(s, job) == FAITH_OK)
     s->event_cleanup_pending = true;
 }
 
@@ -531,7 +535,7 @@ void delivery_sync_events(server_state_t *s) {
         job->device_id = cl->ident.device_id;
         job->event.seq_num = sess->inbox.next_seq;
 
-        if (_submit_event(s, job) != FAITH_OK)
+        if (_events_submit_event(s, job) != FAITH_OK)
           return;
         sess->sync_pending = true;
         submitted++;

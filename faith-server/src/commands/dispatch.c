@@ -12,6 +12,10 @@
 
 #define _MODULE_NAME "commands/dispatch"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t command_queue_result(server_state_t *s, client_conn_t *cl,
                                          const faith_command_id_t  *cmd_id,
                                          faith_command_type_t       type,

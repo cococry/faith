@@ -5,6 +5,10 @@
 
 #define _MODULE_NAME "delivery/event_inbox"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 void device_event_inbox_init(device_event_inbox_t *o_inbox) {
   if (!o_inbox)
     return;

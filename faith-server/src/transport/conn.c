@@ -6,6 +6,10 @@
 
 #define _MODULE_NAME "transport/conn"
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 faith_status_code_t conn_init(transport_conn_t *conn) {
   if (!conn)
     return FAITH_ERR_INVALID;

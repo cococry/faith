@@ -16,7 +16,10 @@
 
 #define _MODULE_NAME "auth/device_link"
 
-static faith_status_code_t send_device_auth_response_failed(server_state_t *s,
+static faith_status_code_t _device_link_send_device_auth_response_failed(server_state_t *s,
+                                                            client_conn_t *cl);
+
+static faith_status_code_t _device_link_send_device_auth_response_failed(server_state_t *s,
                                                             client_conn_t *cl) {
   if (!s || !cl || cl->closing)
     return FAITH_ERR_INVALID;
@@ -32,6 +35,10 @@ static faith_status_code_t send_device_auth_response_failed(server_state_t *s,
 
   return _fh_rc;
 }
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 
 faith_status_code_t
 device_link_handle_device_response(server_state_t *s, client_conn_t *cl,
@@ -79,7 +86,7 @@ device_link_handle_device_response(server_state_t *s, client_conn_t *cl,
             _MODULE_NAME, cl->conn.id, cl->conn.fd,
             faith_envelope_name(response_envl->type));
 
-    _FH_CHECK_RETURN(send_device_auth_response_failed(s, cl));
+    _FH_CHECK_RETURN(_device_link_send_device_auth_response_failed(s, cl));
 
     return FAITH_ERR_INVALID;
   }
@@ -118,7 +125,7 @@ device_link_handle_device_response(server_state_t *s, client_conn_t *cl,
             _MODULE_NAME, cl->conn.id, cl->conn.fd, req_auth_id_hex,
             req_device_id_hex);
 
-    _FH_CHECK_RETURN(send_device_auth_response_failed(s, cl));
+    _FH_CHECK_RETURN(_device_link_send_device_auth_response_failed(s, cl));
 
     return FAITH_OK;
   }
@@ -135,7 +142,7 @@ device_link_handle_device_response(server_state_t *s, client_conn_t *cl,
         _MODULE_NAME, cl->conn.id, cl->conn.fd,
         faith_envelope_name(response_envl->type));
 
-    _FH_CHECK_RETURN(send_device_auth_response_failed(s, cl));
+    _FH_CHECK_RETURN(_device_link_send_device_auth_response_failed(s, cl));
 
     /* Return INVALID without rejecting/closing the client connection that
      * requested the device link. */
@@ -231,7 +238,7 @@ device_link_handle_device_response(server_state_t *s, client_conn_t *cl,
             _MODULE_NAME, cl->conn.id, cl->conn.fd,
             faith_envelope_name(response_envl->type));
 
-    _FH_CHECK_RETURN(send_device_auth_response_failed(s, cl));
+    _FH_CHECK_RETURN(_device_link_send_device_auth_response_failed(s, cl));
 
     return FAITH_ERR_INVALID;
   }
@@ -350,7 +357,7 @@ defer: {
 
   /* Don't propagate status code */
   {
-    _FH_CHECK(send_device_auth_response_failed(s, cl));
+    _FH_CHECK(_device_link_send_device_auth_response_failed(s, cl));
   }
 
   return blame_responder ? _fh_result : FAITH_OK;

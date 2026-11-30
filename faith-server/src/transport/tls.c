@@ -5,6 +5,10 @@
 
 #define _MODULE_NAME "[transport/tls]: "
 
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
 void tls_init_global(void) {
   SSL_library_init();
   SSL_load_error_strings();
