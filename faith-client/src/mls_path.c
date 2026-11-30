@@ -364,3 +364,254 @@ void faith_mls_private_prune(const faith_mls_tree_t   *before,
   }
 }
 
+faith_status_code_t faith_mls_path_stage(
+    const faith_mls_tree_t *tree, uint32_t sender, faith_mls_span_t group_id,
+    const uint8_t signing_key[FAITH_MLS_KEY_SIZE],
+    const uint8_t seed[FAITH_MLS_KEY_SIZE], faith_mls_tree_t *next,
+    faith_mls_private_tree_t *local, faith_mls_path_secrets_t *secrets) {
+  if (!next || next == tree || !local || !secrets || !seed || !signing_key)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_path_t path;
+  _FH_CHECK_RETURN(faith_mls_tree_path(tree, sender, &path));
+
+  faith_mls_update_path_t  update = {.count = path.count};
+  faith_mls_private_tree_t private_tree = {.leaf = sender};
+  uint8_t               keys[FH_MLS_TREE_DEPTH][FAITH_MLS_KEY_SIZE];
+  uint8_t               leaf_key[FAITH_MLS_KEY_SIZE], hash[FAITH_MLS_KEY_SIZE];
+  uint8_t               secret[FAITH_MLS_KEY_SIZE];
+  memcpy(secret, seed, sizeof(secret));
+  faith_status_code_t _fh_result = FAITH_OK;
+  memset(secrets, 0, sizeof(*secrets));
+  _FH_CHECK_DEFER(_mls_path_node_key(secret, private_tree.keys[2 * sender], leaf_key));
+  private_tree.known |= UINT64_C(1) << (2 * sender);
+
+  for (size_t i = 0; i < path.count; i++) {
+    uint8_t node = path.steps[i].parent;
+    _FH_CHECK_DEFER(
+        faith_mls_derive(secret, "path", empty, secret, sizeof(secret)));
+    memcpy(secrets->path[i], secret, sizeof(secret));
+    _FH_CHECK_DEFER(_mls_path_node_key(secret, private_tree.keys[node], keys[i]));
+    private_tree.known |= UINT64_C(1) << node;
+    update.nodes[i].key = keys[i];
+  }
+
+  _FH_CHECK_DEFER(faith_mls_derive(secret, "path", empty, secrets->commit,
+                                sizeof(secrets->commit)));
+  *next = *tree;
+  _FH_CHECK_DEFER(_mls_path_parents(next, &path, &update, hash));
+  _FH_CHECK_DEFER(_mls_path_sign_leaf(
+      &tree->leaves[sender], group_id, sender, signing_key, leaf_key,
+      FH_MLS_LEAF_COMMIT,
+      ((faith_mls_span_t){hash, path.count ? sizeof(hash) : 0}), &update.leaf));
+  /* merge checks that these keys are new to the old tree too */
+  _FH_CHECK_DEFER(_mls_path_merge_public(tree, sender, group_id, &update, &path, next));
+  *local = private_tree;
+
+defer:
+  OPENSSL_cleanse(secret, sizeof(secret));
+  OPENSSL_cleanse(&private_tree, sizeof(private_tree));
+  if (_fh_result != FAITH_OK)
+    OPENSSL_cleanse(secrets, sizeof(*secrets));
+
+  return _fh_result;
+}
+
+faith_status_code_t
+faith_mls_path_encode(const faith_mls_tree_t *tree, const faith_mls_tree_t *next,
+                   uint32_t sender, uint32_t added, faith_mls_span_t context,
+                   const faith_mls_path_secrets_t *secrets, uint8_t *out,
+                   size_t cap, size_t *offset) {
+  if (!next || !secrets || !out || !offset)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_path_t path;
+  _FH_CHECK_RETURN(faith_mls_tree_path(tree, sender, &path));
+  _mls_path_filter_added(&path, added);
+
+  size_t               pos = *offset;
+  const faith_mls_leaf_t *leaf = &next->leaves[sender];
+  FAITH_APPEND_RETURN(out, cap, pos, leaf->wire, leaf->size);
+
+  faith_mls_buffer_t nodes = {.size = 0};
+  for (size_t i = 0; i < path.count; i++) {
+    const faith_mls_path_step_t *step = &path.steps[i];
+    const uint8_t            *key = faith_mls_tree_key(next, step->parent);
+    if (!key)
+      return FAITH_ERR_INVALID;
+
+    _FH_CHECK_RETURN(faith_mls_put_vector(nodes.data, sizeof(nodes.data),
+                                       &nodes.size, key, FAITH_MLS_KEY_SIZE));
+
+    faith_mls_buffer_t ciphertexts = {.size = 0};
+    for (size_t j = 0; j < step->resolution.count; j++) {
+      uint8_t enc[FAITH_MLS_KEY_SIZE], ct[FAITH_MLS_KEY_SIZE + FH_MLS_TAG_SIZE];
+      const uint8_t *recipient =
+          faith_mls_tree_key(tree, step->resolution.nodes[j]);
+
+      if (!recipient)
+        return FAITH_ERR_INVALID;
+
+      _FH_CHECK_RETURN(faith_mls_hpke_seal(
+          recipient, encryption_label, context,
+          ((faith_mls_span_t){secrets->path[i], FAITH_MLS_KEY_SIZE}), enc, ct,
+          sizeof(ct)));
+      _FH_CHECK_RETURN(faith_mls_put_vector(ciphertexts.data,
+                                         sizeof(ciphertexts.data),
+                                         &ciphertexts.size, enc, sizeof(enc)));
+      _FH_CHECK_RETURN(faith_mls_put_vector(ciphertexts.data,
+                                         sizeof(ciphertexts.data),
+                                         &ciphertexts.size, ct, sizeof(ct)));
+    }
+
+    _FH_CHECK_RETURN(faith_mls_put_vector(nodes.data, sizeof(nodes.data),
+                                       &nodes.size, ciphertexts.data,
+                                       ciphertexts.size));
+  }
+
+  _FH_CHECK_RETURN(faith_mls_put_vector(out, cap, &pos, nodes.data, nodes.size));
+  *offset = pos;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_path_decode(const uint8_t *data, size_t size,
+                                       size_t               *offset,
+                                       faith_mls_update_path_t *out) {
+  if (!data || !offset || !out)
+    return FAITH_ERR_INVALID;
+
+  size_t pos = *offset;
+  _FH_CHECK_RETURN(faith_mls_leaf_decode(data, size, &pos, &out->leaf));
+  if (out->leaf.source != FH_MLS_LEAF_COMMIT)
+    return FAITH_ERR_INVALID;
+
+  const uint8_t *nodes;
+  size_t         len;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, nodes, len);
+
+  out->count = 0;
+  for (size_t index = 0; index < len;) {
+    if (out->count == FH_MLS_TREE_DEPTH)
+      return FAITH_ERR_INVALID;
+
+    faith_mls_update_node_t *node = &out->nodes[out->count++];
+    size_t                key_size;
+    FAITH_DECODE_MLS_VECTOR_RETURN(nodes, len, index, node->key, key_size);
+    if (key_size != FAITH_MLS_KEY_SIZE)
+      return FAITH_ERR_INVALID;
+
+    FAITH_DECODE_MLS_VECTOR_RETURN(nodes, len, index, node->ciphertexts.data,
+                                   node->ciphertexts.size);
+  }
+
+  *offset = pos;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_path_merge(const faith_mls_tree_t *tree,
+                                      uint32_t sender, uint32_t added,
+                                      faith_mls_span_t               group_id,
+                                      const faith_mls_update_path_t *update,
+                                      faith_mls_tree_t              *next) {
+  if (!update || !next || next == tree ||
+      update->leaf.source != FH_MLS_LEAF_COMMIT)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_path_t path;
+  _FH_CHECK_RETURN(faith_mls_tree_path(tree, sender, &path));
+  _mls_path_filter_added(&path, added);
+
+  if (update->count != path.count)
+    return FAITH_ERR_INVALID;
+
+  for (size_t i = 0; i < path.count; i++) {
+    _FH_CHECK_RETURN(_mls_path_ciphertexts(update->nodes[i].ciphertexts,
+                                  &path.steps[i].resolution, NULL, NULL, NULL,
+                                  NULL));
+  }
+
+  return _mls_path_merge_public(tree, sender, group_id, update, &path, next);
+}
+
+faith_status_code_t faith_mls_path_open(const faith_mls_tree_t *tree,
+                                     const faith_mls_tree_t *next, uint32_t sender,
+                                     uint32_t added, faith_mls_span_t context,
+                                     const faith_mls_update_path_t  *update,
+                                     const faith_mls_private_tree_t *local,
+                                     faith_mls_private_tree_t       *out,
+                                     uint8_t commit[FAITH_MLS_KEY_SIZE]) {
+  if (!tree || !next || !update || !local || !out || !commit ||
+      local->leaf == sender || local->leaf >= tree->leaf_count ||
+      local->leaf >= FH_MLS_TREE_LEAVES)
+    return FAITH_ERR_INVALID;
+
+  const uint32_t local_node = 2 * local->leaf;
+  if ((added & (UINT32_C(1) << local->leaf)) ||
+      !(local->known & (UINT64_C(1) << local_node)) ||
+      !_mls_path_matches_key(local->keys[local_node], faith_mls_tree_key(tree, local_node)))
+    return FAITH_ERR_UNAUTHORIZED;
+
+  faith_mls_path_t path;
+  _FH_CHECK_RETURN(faith_mls_tree_path(tree, sender, &path));
+  _mls_path_filter_added(&path, added);
+  if (path.count != update->count)
+    return FAITH_ERR_INVALID;
+
+  size_t i = 0;
+  while (i < path.count &&
+         !faith_mls_tree_contains(path.steps[i].sibling, local_node))
+    i++;
+
+  if (i == path.count)
+    return FAITH_ERR_UNAUTHORIZED;
+
+  const uint8_t *key = NULL, *enc = NULL;
+  faith_mls_span_t  ciphertext = {0};
+  _FH_CHECK_RETURN(_mls_path_ciphertexts(update->nodes[i].ciphertexts,
+                                &path.steps[i].resolution, local, &key, &enc,
+                                &ciphertext));
+  if (!key)
+    return FAITH_ERR_UNAUTHORIZED;
+
+  faith_mls_private_tree_t staged = *local;
+  faith_mls_private_prune(tree, next, &staged);
+  uint8_t             secret[FAITH_MLS_KEY_SIZE];
+  faith_status_code_t _fh_result = FAITH_OK;
+  _FH_CHECK_DEFER(faith_mls_hpke_open(key, enc, encryption_label, context,
+                                   ciphertext, secret, sizeof(secret)));
+
+  for (; i < path.count; i++) {
+    _FH_CHECK_DEFER(_mls_path_install_key(next, path.steps[i].parent, secret, &staged));
+    _FH_CHECK_DEFER(
+        faith_mls_derive(secret, "path", empty, secret, sizeof(secret)));
+  }
+
+  memcpy(commit, secret, sizeof(secret));
+  *out = staged;
+
+defer:
+  OPENSSL_cleanse(secret, sizeof(secret));
+  OPENSSL_cleanse(&staged, sizeof(staged));
+
+  return _fh_result;
+}
+
+const uint8_t *faith_mls_path_share(const faith_mls_tree_t *tree, uint32_t sender,
+                                 uint32_t                     to,
+                                 const faith_mls_path_secrets_t *secrets) {
+  if (!tree || !secrets || sender == to || to >= tree->leaf_count)
+    return NULL;
+
+  faith_mls_path_t path;
+  if (faith_mls_tree_path(tree, sender, &path) != FAITH_OK)
+    return NULL;
+
+  for (size_t i = 0; i < path.count; i++) {
+    if (faith_mls_tree_contains(path.steps[i].sibling, 2 * to))
+      return secrets->path[i];
+  }
+
+  return NULL;
+}
