@@ -702,3 +702,257 @@ _mls_session_validate_state(const faith_mls_session_t *items, size_t count,
                                        sizeof(keys[i].key.package),
                                        ref) != FAITH_OK ||
         CRYPTO_memcmp(ref, keys[i].ref, sizeof(ref)))
+      return FAITH_ERR_INVALID;
+  }
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t
+_mls_session_save_locked(faith_mls_sessions_t *sessions) {
+  if (!sessions->store_enabled)
+    return FAITH_OK;
+
+  size_t plain_size = 5 * sizeof(uint32_t);
+  if (sessions->count > (SIZE_MAX - plain_size) / sizeof(*sessions->items))
+    return FAITH_ERR_OVERFLOW;
+  plain_size += sessions->count * sizeof(*sessions->items);
+  if (sessions->join_key_count >
+      (SIZE_MAX - plain_size) / sizeof(*sessions->join_keys))
+    return FAITH_ERR_OVERFLOW;
+  plain_size += sessions->join_key_count * sizeof(*sessions->join_keys);
+  if (plain_size > FAITH_MLS_STORE_MAX || plain_size > UINT32_MAX)
+    return FAITH_ERR_TOO_LARGE;
+
+  faith_status_code_t rc = _mls_session_validate_state(
+      sessions->items, sessions->count, sessions->join_keys,
+      sessions->join_key_count);
+  if (rc != FAITH_OK)
+    return rc;
+
+  uint8_t *plain = malloc(plain_size);
+  uint8_t *file = malloc(28 + plain_size + 16);
+  if (!plain || !file) {
+    free(plain);
+    free(file);
+    return FAITH_ERR_NOMEM;
+  }
+
+  uint32_t metadata[5] = {
+      1, sizeof(faith_mls_session_t), sizeof(faith_mls_join_entry_t),
+      (uint32_t)sessions->count, (uint32_t)sessions->join_key_count};
+  memcpy(plain, metadata, sizeof(metadata));
+  size_t offset = sizeof(metadata);
+  if (sessions->count)
+    memcpy(plain + offset, sessions->items,
+           sessions->count * sizeof(*sessions->items));
+  offset += sessions->count * sizeof(*sessions->items);
+  if (sessions->join_key_count)
+    memcpy(plain + offset, sessions->join_keys,
+           sessions->join_key_count * sizeof(*sessions->join_keys));
+
+  uint8_t *header = file;
+  memcpy(header, "FMLSST01", 8);
+  header[8] = 0;
+  header[9] = 0;
+  header[10] = 0;
+  header[11] = 1;
+  header[12] = (uint8_t)(plain_size >> 24);
+  header[13] = (uint8_t)(plain_size >> 16);
+  header[14] = (uint8_t)(plain_size >> 8);
+  header[15] = (uint8_t)plain_size;
+  rc = RAND_bytes(header + 16, 12) == 1
+           ? _mls_session_seal(sessions->store_key, header, plain, plain_size,
+                               file + 28, file + 28 + plain_size)
+           : FAITH_ERR_SSL;
+  OPENSSL_cleanse(plain, plain_size);
+  free(plain);
+  if (rc != FAITH_OK) {
+    OPENSSL_cleanse(file, 28 + plain_size + 16);
+    free(file);
+    return rc;
+  }
+
+  uint8_t suffix[4];
+  char    temporary[PATH_MAX];
+  if (RAND_bytes(suffix, sizeof(suffix)) != 1) {
+    OPENSSL_cleanse(file, 28 + plain_size + 16);
+    free(file);
+    return FAITH_ERR_SSL;
+  }
+  int name_size =
+      snprintf(temporary, sizeof(temporary), "%s.tmp.%ld.%02x%02x%02x%02x",
+               sessions->store_path, (long)getpid(), suffix[0], suffix[1],
+               suffix[2], suffix[3]);
+  if (name_size < 0 || (size_t)name_size >= sizeof(temporary)) {
+    OPENSSL_cleanse(file, 28 + plain_size + 16);
+    free(file);
+    return FAITH_ERR_TOO_LARGE;
+  }
+
+  int fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+                0600);
+  if (fd < 0)
+    rc = FAITH_ERR_IO;
+  else {
+    rc = _mls_session_write_all(fd, file, 28 + plain_size + 16);
+    if (rc == FAITH_OK && fsync(fd) != 0)
+      rc = FAITH_ERR_IO;
+    if (close(fd) != 0 && rc == FAITH_OK)
+      rc = FAITH_ERR_IO;
+    if (rc == FAITH_OK && rename(temporary, sessions->store_path) != 0)
+      rc = FAITH_ERR_IO;
+    if (rc != FAITH_OK)
+      unlink(temporary);
+  }
+
+  if (rc == FAITH_OK) {
+    char directory[PATH_MAX];
+    snprintf(directory, sizeof(directory), "%s", sessions->store_path);
+    char *slash = strrchr(directory, '/');
+    if (!slash)
+      snprintf(directory, sizeof(directory), ".");
+    else if (slash == directory)
+      slash[1] = 0;
+    else
+      *slash = 0;
+    int dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd < 0 || fsync(dirfd) != 0)
+      rc = FAITH_ERR_IO;
+    if (dirfd >= 0)
+      close(dirfd);
+  }
+
+  OPENSSL_cleanse(file, 28 + plain_size + 16);
+  free(file);
+  return rc;
+}
+
+static faith_status_code_t
+_mls_session_load_locked(faith_mls_sessions_t *sessions) {
+  if (!sessions->store_enabled)
+    return FAITH_OK;
+
+  int fd = open(sessions->store_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return errno == ENOENT ? FAITH_OK : FAITH_ERR_IO;
+
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+      (st.st_mode & 077) || st.st_size < 44 ||
+      (uint64_t)st.st_size > FAITH_MLS_STORE_MAX + 44) {
+    close(fd);
+    return FAITH_ERR_UNAUTHORIZED;
+  }
+
+  size_t   file_size = (size_t)st.st_size;
+  uint8_t *file = malloc(file_size);
+  if (!file) {
+    close(fd);
+    return FAITH_ERR_NOMEM;
+  }
+
+  faith_status_code_t rc = _mls_session_read_all(fd, file, file_size);
+  close(fd);
+  if (rc != FAITH_OK)
+    goto cleanup;
+
+  uint32_t plain_size = ((uint32_t)file[12] << 24) |
+                        ((uint32_t)file[13] << 16) | ((uint32_t)file[14] << 8) |
+                        file[15];
+  if (memcmp(file, "FMLSST01", 8) || file[8] || file[9] || file[10] ||
+      file[11] != 1 || plain_size != file_size - 44 ||
+      plain_size < 5 * sizeof(uint32_t)) {
+    rc = FAITH_ERR_INVALID;
+    goto cleanup;
+  }
+
+  uint8_t *plain = malloc(plain_size);
+  if (!plain) {
+    rc = FAITH_ERR_NOMEM;
+    goto cleanup;
+  }
+  rc = _mls_session_open(sessions->store_key, file, file + 28, plain_size,
+                         file + 28 + plain_size, plain);
+  if (rc != FAITH_OK) {
+    OPENSSL_cleanse(plain, plain_size);
+    free(plain);
+    goto cleanup;
+  }
+
+  uint32_t metadata[5];
+  memcpy(metadata, plain, sizeof(metadata));
+  size_t expected = sizeof(metadata);
+  if (metadata[0] != 1 || metadata[1] != sizeof(faith_mls_session_t) ||
+      metadata[2] != sizeof(faith_mls_join_entry_t) ||
+      metadata[3] > FAITH_MLS_SESSIONS_MAX ||
+      metadata[4] > FAITH_MLS_JOIN_KEYS_MAX ||
+      metadata[3] > (SIZE_MAX - expected) / sizeof(faith_mls_session_t)) {
+    rc = FAITH_ERR_INVALID;
+  } else {
+    expected += metadata[3] * sizeof(faith_mls_session_t);
+    if (metadata[4] > (SIZE_MAX - expected) / sizeof(faith_mls_join_entry_t))
+      rc = FAITH_ERR_INVALID;
+    else
+      expected += metadata[4] * sizeof(faith_mls_join_entry_t);
+  }
+
+  faith_mls_session_t    *items = NULL;
+  faith_mls_join_entry_t *keys = NULL;
+  if (rc == FAITH_OK && expected != plain_size)
+    rc = FAITH_ERR_INVALID;
+  if (rc == FAITH_OK && metadata[3]) {
+    items = malloc(metadata[3] * sizeof(*items));
+    if (!items)
+      rc = FAITH_ERR_NOMEM;
+  }
+  if (rc == FAITH_OK && metadata[4]) {
+    keys = malloc(metadata[4] * sizeof(*keys));
+    if (!keys)
+      rc = FAITH_ERR_NOMEM;
+  }
+  if (rc == FAITH_OK) {
+    size_t offset = sizeof(metadata);
+    if (metadata[3])
+      memcpy(items, plain + offset, metadata[3] * sizeof(*items));
+    offset += metadata[3] * sizeof(*items);
+    if (metadata[4])
+      memcpy(keys, plain + offset, metadata[4] * sizeof(*keys));
+    rc = _mls_session_validate_state(items, metadata[3], keys, metadata[4]);
+  }
+
+  if (rc == FAITH_OK) {
+    for (size_t i = 0; i < metadata[3]; i++)
+      items[i].deferred_group.text = NULL;
+    if (sessions->items) {
+      OPENSSL_cleanse(sessions->items,
+                      sessions->count * sizeof(*sessions->items));
+      free(sessions->items);
+    }
+    if (sessions->join_keys) {
+      OPENSSL_cleanse(sessions->join_keys,
+                      sessions->join_key_count * sizeof(*sessions->join_keys));
+      free(sessions->join_keys);
+    }
+    sessions->items = items;
+    sessions->count = metadata[3];
+    sessions->join_keys = keys;
+    sessions->join_key_count = metadata[4];
+    items = NULL;
+    keys = NULL;
+  }
+
+  if (items) {
+    OPENSSL_cleanse(items, metadata[3] * sizeof(*items));
+    free(items);
+  }
+  if (keys) {
+    OPENSSL_cleanse(keys, metadata[4] * sizeof(*keys));
+    free(keys);
+  }
+  OPENSSL_cleanse(plain, plain_size);
+  free(plain);
+
+cleanup:
+  OPENSSL_cleanse(file, file_size);
+  free(file);
