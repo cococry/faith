@@ -398,3 +398,307 @@ _mls_session_welcome(faith_mls_sessions_t              *sessions,
   }
 
   return FAITH_ERR_NOT_FOUND;
+}
+
+static faith_status_code_t
+_mls_session_process_queued(faith_mls_sessions_t *sessions,
+                            faith_mls_session_t  *session,
+                            faith_client_t       *client) {
+  if (!session->active || session->pending_commit || !session->proposal_count)
+    return FAITH_OK;
+
+  uint32_t references = 0;
+  for (size_t i = 0; i < session->proposal_count; i++)
+    if (session->proposals[i].type != FH_MLS_PROPOSAL_ADD)
+      references |= UINT32_C(1) << i;
+
+  return _mls_session_stage(sessions, session, client, session->proposals,
+                            session->proposal_count, references,
+                            session->proposal_count);
+}
+
+static faith_status_code_t
+_mls_session_finish_pending_group(faith_mls_sessions_t *sessions,
+                                  faith_mls_session_t  *session,
+                                  faith_client_t       *client) {
+  if (!session->has_deferred_group || session->pending_commit)
+    return FAITH_OK;
+
+  if (!session->active || session->group.local.leaf != 0)
+    return FAITH_ERR_UNAUTHORIZED;
+
+  faith_mls_proposal_t removals[FAITH_MLS_PROPOSALS_MAX];
+  size_t               count = 0;
+  bool                 found[FAITH_GROUP_MAX_MEMBERS] = {0};
+  faith_status_code_t  rc = FAITH_OK;
+  for (uint32_t leaf = 0; leaf < session->group.tree.leaf_count; leaf++) {
+    if (!session->group.tree.leaves[leaf].size)
+      continue;
+
+    faith_auth_id_t auth;
+    rc = _mls_session_leaf_auth(&session->group.tree.leaves[leaf], &auth);
+    if (rc != FAITH_OK)
+      break;
+
+    for (size_t member = 0; member < session->deferred_group.n_members;
+         member++)
+      if (!memcmp(auth.bytes, session->deferred_group.members[member].bytes,
+                  sizeof(auth.bytes)))
+        found[member] = true;
+
+    if (_mls_session_roster_has(&session->deferred_group, &auth))
+      continue;
+
+    if (!leaf || count == FAITH_MLS_PROPOSALS_MAX) {
+      rc = FAITH_ERR_UNAUTHORIZED;
+      break;
+    }
+
+    removals[count++] = (faith_mls_proposal_t){
+        .type = FH_MLS_PROPOSAL_REMOVE,
+        .sender = session->group.local.leaf,
+        .body.remove = leaf,
+    };
+  }
+
+  for (size_t member = 0;
+       member < session->deferred_group.n_members && rc == FAITH_OK; member++)
+    if (!found[member])
+      rc = FAITH_ERR_NOT_FOUND;
+
+  if (rc == FAITH_ERR_NOT_FOUND) {
+    OPENSSL_cleanse(removals, sizeof(removals));
+    return FAITH_OK;
+  }
+
+  if (rc == FAITH_OK && count) {
+    rc = _mls_session_stage(sessions, session, client, removals, count, 0, 0);
+    OPENSSL_cleanse(removals, sizeof(removals));
+    return rc;
+  }
+
+  OPENSSL_cleanse(removals, sizeof(removals));
+  if (rc != FAITH_OK)
+    return rc;
+
+  faith_group_packet_t packet = session->deferred_group;
+  packet.text = packet.text_size ? session->deferred_text : NULL;
+  rc = _faith_client_deliver_group_immediate(client, &packet,
+                                             session->deferred_targets,
+                                             session->deferred_target_count);
+  if (rc != FAITH_OK)
+    return rc;
+
+  OPENSSL_cleanse(&session->deferred_group, sizeof(session->deferred_group));
+  OPENSSL_cleanse(session->deferred_targets, sizeof(session->deferred_targets));
+  OPENSSL_cleanse(session->deferred_text, sizeof(session->deferred_text));
+  session->deferred_target_count = 0;
+  session->has_deferred_group = false;
+  return FAITH_OK;
+}
+
+static faith_status_code_t
+_mls_session_defer_group(faith_mls_session_t        *session,
+                         const faith_group_packet_t *packet,
+                         const faith_auth_id_t *targets, size_t target_count) {
+  if (session->has_deferred_group)
+    return FAITH_ERR_ALREADY_EXISTS;
+
+  session->deferred_group = *packet;
+  session->deferred_group.text = NULL;
+  if (packet->text_size) {
+    memcpy(session->deferred_text, packet->text, packet->text_size);
+  }
+  memcpy(session->deferred_targets, targets, target_count * sizeof(*targets));
+  session->deferred_target_count = target_count;
+  session->has_deferred_group = true;
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_session_now(uint64_t *out) {
+  time_t now = time(NULL);
+  if (!out || now < 0)
+    return FAITH_ERR_IO;
+
+  *out = (uint64_t)now;
+  return FAITH_OK;
+}
+
+static bool _mls_session_roster_has(const faith_group_packet_t *packet,
+                                    const faith_auth_id_t      *auth) {
+  for (size_t i = 0; i < packet->n_members; i++)
+    if (!memcmp(packet->members[i].bytes, auth->bytes, sizeof(auth->bytes)))
+      return true;
+
+  return false;
+}
+
+static faith_status_code_t _mls_session_leaf_auth(const faith_mls_leaf_t *leaf,
+                                                  faith_auth_id_t        *out) {
+  if (!leaf || !out || leaf->credential_offset > leaf->size ||
+      leaf->credential_size > leaf->size - leaf->credential_offset)
+    return FAITH_ERR_INVALID;
+
+  const uint8_t *credential = leaf->wire + leaf->credential_offset;
+  size_t         offset = 0;
+  uint16_t       type;
+  FAITH_DECODE_U16_BE_RETURN(credential, leaf->credential_size, offset, type);
+  const uint8_t *identity;
+  size_t         identity_size;
+  FAITH_DECODE_MLS_VECTOR_RETURN(credential, leaf->credential_size, offset,
+                                 identity, identity_size);
+  if (type != 1 || identity_size != FAITH_MLS_CREDENTIAL_IDENTITY_SIZE)
+    return FAITH_ERR_INVALID;
+
+  memcpy(out->bytes, identity, FAITH_AUTH_ID_SIZE);
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_session_write_all(int fd, const uint8_t *data,
+                                                  size_t size) {
+  size_t offset = 0;
+  while (offset < size) {
+    ssize_t written = write(fd, data + offset, size - offset);
+    if (written < 0 && errno == EINTR)
+      continue;
+    if (written <= 0)
+      return FAITH_ERR_IO;
+    offset += (size_t)written;
+  }
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_session_read_all(int fd, uint8_t *data,
+                                                 size_t size) {
+  size_t offset = 0;
+  while (offset < size) {
+    ssize_t received = read(fd, data + offset, size - offset);
+    if (received < 0 && errno == EINTR)
+      continue;
+    if (received <= 0)
+      return FAITH_ERR_IO;
+    offset += (size_t)received;
+  }
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_session_store_key(
+    const uint8_t identity_private[FAITH_ED25519_PRIVATE_KEY_SIZE],
+    uint8_t       out[32]) {
+  static const uint8_t label[] = "Faith MLS local state v1";
+  uint8_t      input[FAITH_ED25519_PRIVATE_KEY_SIZE + sizeof(label) - 1];
+  unsigned int size = 0;
+  memcpy(input, identity_private, FAITH_ED25519_PRIVATE_KEY_SIZE);
+  memcpy(input + FAITH_ED25519_PRIVATE_KEY_SIZE, label, sizeof(label) - 1);
+
+  int ok =
+      EVP_Digest(input, sizeof(input), out, &size, EVP_sha256(), NULL) == 1 &&
+      size == 32;
+  OPENSSL_cleanse(input, sizeof(input));
+  return ok ? FAITH_OK : FAITH_ERR_SSL;
+}
+
+static faith_status_code_t _mls_session_seal(const uint8_t  key[32],
+                                             const uint8_t  header[28],
+                                             const uint8_t *plain,
+                                             size_t plain_size, uint8_t *cipher,
+                                             uint8_t tag[16]) {
+  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+  if (!ctx)
+    return FAITH_ERR_NOMEM;
+
+  int n = 0, total = 0;
+  int ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+           EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+           EVP_EncryptInit_ex(ctx, NULL, NULL, key, header + 16) == 1 &&
+           EVP_EncryptUpdate(ctx, NULL, &n, header, 28) == 1 &&
+           EVP_EncryptUpdate(ctx, cipher, &n, plain, (int)plain_size) == 1;
+  total = n;
+  ok = ok && EVP_EncryptFinal_ex(ctx, cipher + total, &n) == 1;
+  total += n;
+  ok = ok && (size_t)total == plain_size &&
+       EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+  EVP_CIPHER_CTX_free(ctx);
+
+  return ok ? FAITH_OK : FAITH_ERR_SSL;
+}
+
+static faith_status_code_t
+_mls_session_open(const uint8_t key[32], const uint8_t header[28],
+                  const uint8_t *cipher, size_t cipher_size,
+                  const uint8_t tag[16], uint8_t *plain) {
+  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+  if (!ctx)
+    return FAITH_ERR_NOMEM;
+
+  int n = 0, total = 0;
+  int ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+           EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+           EVP_DecryptInit_ex(ctx, NULL, NULL, key, header + 16) == 1 &&
+           EVP_DecryptUpdate(ctx, NULL, &n, header, 28) == 1 &&
+           EVP_DecryptUpdate(ctx, plain, &n, cipher, (int)cipher_size) == 1;
+  total = n;
+  ok = ok &&
+       EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, (void *)tag) == 1 &&
+       EVP_DecryptFinal_ex(ctx, plain + total, &n) == 1;
+  total += n;
+  ok = ok && (size_t)total == cipher_size;
+  EVP_CIPHER_CTX_free(ctx);
+
+  return ok ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
+}
+
+static faith_status_code_t
+_mls_session_validate_state(const faith_mls_session_t *items, size_t count,
+                            const faith_mls_join_entry_t *keys,
+                            size_t                        key_count) {
+  if (count > FAITH_MLS_SESSIONS_MAX || key_count > FAITH_MLS_JOIN_KEYS_MAX)
+    return FAITH_ERR_INVALID;
+
+  for (size_t i = 0; i < count; i++) {
+    const faith_mls_session_t *session = &items[i];
+    if (session->proposal_count > FAITH_MLS_PROPOSALS_MAX ||
+        session->staged_proposal_count > FAITH_MLS_PROPOSALS_MAX ||
+        session->last_commit_size > sizeof(session->last_commit) ||
+        session->deferred_target_count > FAITH_GROUP_MAX_TARGETS ||
+        session->deferred_group.n_members > FAITH_GROUP_MAX_MEMBERS ||
+        session->deferred_group.text_size > FAITH_GROUP_MAX_TEXT ||
+        session->deferred_group.text != NULL)
+      return FAITH_ERR_INVALID;
+
+    if (session->pending_commit &&
+        (!session->staged.commit.size ||
+         session->staged.commit.size > sizeof(session->staged.commit.data) ||
+         session->staged.next.epoch != session->group.epoch + 1 ||
+         !session->staged.next.tree.leaf_count ||
+         faith_mls_tree_validate(&session->staged.next.tree) != FAITH_OK))
+      return FAITH_ERR_INVALID;
+
+    if (session->has_update &&
+        (!session->update_message.size ||
+         session->update_message.size > sizeof(session->update_message.data)))
+      return FAITH_ERR_INVALID;
+
+    if (session->group.tree.leaf_count &&
+        faith_mls_tree_validate(&session->group.tree) != FAITH_OK)
+      return FAITH_ERR_INVALID;
+
+    if (session->active && (!session->group.tree.leaf_count ||
+                            memcmp(session->id.bytes, session->group.id.bytes,
+                                   sizeof(session->id.bytes))))
+      return FAITH_ERR_INVALID;
+
+    for (size_t j = i + 1; j < count; j++)
+      if (!memcmp(session->id.bytes, items[j].id.bytes,
+                  sizeof(session->id.bytes)))
+        return FAITH_ERR_INVALID;
+  }
+
+  for (size_t i = 0; i < key_count; i++) {
+    uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE];
+    if (faith_mls_keypackage_reference(keys[i].key.package,
+                                       sizeof(keys[i].key.package),
+                                       ref) != FAITH_OK ||
+        CRYPTO_memcmp(ref, keys[i].ref, sizeof(ref)))
