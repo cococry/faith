@@ -30,7 +30,7 @@
   X(FAITH_EVENT_GROUP_RECEIVED, 17)                                            \
   X(FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED, 18)                             \
   X(FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED, 19)                            \
-  X(FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, 20)                            \
+  X(FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, 20)                           \
   X(FAITH_EVENT_MLS_RECEIVED, 21)
 
 typedef enum {
@@ -71,6 +71,9 @@ typedef struct {
 
   /* Optional account username to claim during authentication. */
   const char *username;
+
+  /* Set the MLS delivery flag on new conversation requests. */
+  bool enable_mls;
 } faith_client_config_t;
 
 typedef struct {
@@ -91,9 +94,11 @@ typedef struct {
 faith_status_code_t faith_client_init_global(int log_enable_tracing);
 
 faith_client_t *faith_client_create(const faith_client_config_t *cfg);
-void            faith_client_destroy(faith_client_t *client);
+
+void faith_client_destroy(faith_client_t *client);
 
 faith_status_code_t faith_client_start(faith_client_t *client);
+
 faith_status_code_t faith_client_stop(faith_client_t *client);
 
 int faith_client_event_fd(faith_client_t *client);
@@ -127,8 +132,8 @@ faith_status_code_t faith_client_identity(faith_client_t    *client,
 /* Request each peer's approval before delivering packets for this conversation.
  * Request and response events carry the sequence in value0, conversation ID
  * in value0_128, and peer auth ID in value1_128. For responses, value1 is 1
- * on acceptance and 0 on denial. For requests, value1 is 1 when usernames
- * are required and message contains the inviter's disclosed username.
+ * on acceptance and 0 on denial. For requests, value1 contains the request
+ * flags. When usernames are required, message contains the inviter's name.
  * Username notifications carry the conversation ID in value0_128 and the
  * username event body in chat_message. The store callback receives these events
  * before acknowledgment, using the payload format in codec/commands.h. */
@@ -162,6 +167,15 @@ faith_status_code_t faith_client_respond_conversation_with_policy(
     faith_client_t *client, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *requester, bool accepted,
     bool force_username_disclosure, bool disclose_username);
+
+/* Pass the flags from the received request (value1) or its stored event.
+ * If the request uses MLS, C offers a KeyPackage after acceptance succeeds.
+ * A local offer failure is reported as FAITH_EVENT_COMMAND_FAILED with
+ * value0 = FAITH_COMMAND_MLS_KEYPACKAGE and value1 = the status code. */
+faith_status_code_t faith_client_respond_conversation_with_request_flags(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    const faith_auth_id_t *requester, bool accepted, uint8_t request_flags,
+    bool disclose_username);
 
 /* Deliver a group packet after peers accept the conversation request. */
 faith_status_code_t
