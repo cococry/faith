@@ -359,3 +359,322 @@ faith_status_code_t faith_mls_leaf_decode(const uint8_t *data, size_t size,
   return FAITH_OK;
 }
 
+const uint8_t *faith_mls_leaf_signature_key(const faith_mls_leaf_t *leaf) {
+  return leaf->wire + 2 + FAITH_MLS_KEY_SIZE;
+}
+
+const uint8_t *faith_mls_tree_key(const faith_mls_tree_t *tree, uint32_t node) {
+  if (!_mls_tree_valid_size(tree) || node >= _mls_tree_width(tree))
+    return NULL;
+
+  if (node & 1)
+    return tree->parents[node / 2].present ? tree->parents[node / 2].key : NULL;
+
+  return tree->leaves[node / 2].size ? tree->leaves[node / 2].wire + 1 : NULL;
+}
+
+faith_status_code_t faith_mls_tree_decode(const uint8_t *data, size_t size,
+                                       faith_mls_tree_t *out) {
+  if (!data || !out)
+    return FAITH_ERR_INVALID;
+
+  const uint8_t *nodes;
+  size_t         offset = 0, len;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, offset, nodes, len);
+
+  if (offset != size || !len)
+    return FAITH_ERR_INVALID;
+
+  memset(out, 0, sizeof(*out));
+  uint32_t node = 0;
+  uint8_t  present = 0;
+
+  for (size_t pos = 0; pos < len; node++) {
+    if (node >= FH_MLS_TREE_NODES)
+      return FAITH_ERR_OVERFLOW;
+
+    FAITH_DECODE_RETURN(nodes, len, pos, &present, 1);
+    if (!present)
+      continue;
+
+    uint8_t type;
+    FAITH_DECODE_RETURN(nodes, len, pos, &type, 1);
+
+    if (present != 1 || type != 1 + (node & 1))
+      return FAITH_ERR_INVALID;
+
+    if (node & 1) {
+      _FH_CHECK_RETURN(_mls_tree_read_parent(nodes, len, &pos, &out->parents[node / 2]));
+    } else {
+      _FH_CHECK_RETURN(
+          faith_mls_leaf_decode(nodes, len, &pos, &out->leaves[node / 2]));
+    }
+  }
+
+  if (!present)
+    return FAITH_ERR_INVALID;
+
+  out->leaf_count = 1;
+  while (_mls_tree_width(out) < node)
+    out->leaf_count *= 2;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_encode(const faith_mls_tree_t *tree, uint8_t *out,
+                                       size_t cap, size_t *size) {
+  if (!_mls_tree_valid_size(tree) || !out || !size)
+    return FAITH_ERR_INVALID;
+
+  uint32_t width = _mls_tree_width(tree);
+
+  while (width && !faith_mls_tree_key(tree, width - 1))
+    width--;
+
+  if (!width)
+    return FAITH_ERR_INVALID;
+
+  uint8_t  nodes[FH_MLS_TREE_MAX_WIRE_SIZE - 4];
+  uint8_t *encoded = nodes;
+  size_t   len = 0;
+
+  for (uint32_t node = 0; node < width; node++) {
+    const uint8_t present = faith_mls_tree_key(tree, node) != NULL;
+    FAITH_APPEND_RETURN(encoded, sizeof(nodes), len, &present, 1);
+
+    if (!present)
+      continue;
+
+    const uint8_t type = 1 + (node & 1);
+    FAITH_APPEND_RETURN(encoded, sizeof(nodes), len, &type, 1);
+    if (type == 2) {
+      _FH_CHECK_RETURN(_mls_tree_append_parent(nodes, sizeof(nodes), &len,
+                                      &tree->parents[node / 2], 0));
+    } else {
+      const faith_mls_leaf_t *leaf = &tree->leaves[node / 2];
+      FAITH_APPEND_RETURN(encoded, sizeof(nodes), len, leaf->wire, leaf->size);
+    }
+  }
+
+  size_t offset = 0;
+  _FH_CHECK_RETURN(faith_mls_put_vector(out, cap, &offset, nodes, len));
+  *size = offset;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_add(faith_mls_tree_t       *tree,
+                                    const faith_mls_leaf_t *leaf,
+                                    uint32_t            *index) {
+  if (!tree || !leaf || !leaf->size || !index ||
+      (tree->leaf_count && !_mls_tree_valid_size(tree)))
+    return FAITH_ERR_INVALID;
+
+  if (tree->leaf_count && !_mls_tree_leaf_keys_unique(tree, leaf, UINT32_MAX))
+    return FAITH_ERR_INVALID;
+
+  uint32_t i = 0;
+
+  while (i < tree->leaf_count && tree->leaves[i].size)
+    i++;
+
+  if (i == tree->leaf_count) {
+    if (i == FH_MLS_TREE_LEAVES)
+      return FAITH_ERR_OVERFLOW;
+
+    tree->leaf_count = i ? i * 2 : 1;
+  }
+
+  tree->leaves[i] = *leaf;
+
+  for (uint32_t node = 2 * i; node != faith_mls_tree_root(tree);) {
+    node = faith_mls_tree_parent(node);
+    faith_mls_parent_t *parent = &tree->parents[node / 2];
+
+    if (parent->present)
+      parent->unmerged |= UINT32_C(1) << i;
+  }
+
+  *index = i;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_replace(faith_mls_tree_t *tree, uint32_t index,
+                                        const faith_mls_leaf_t *leaf) {
+  if (!_mls_tree_valid_size(tree) || index >= tree->leaf_count ||
+      !tree->leaves[index].size || !leaf || !leaf->size ||
+      !_mls_tree_leaf_keys_unique(tree, leaf, index))
+    return FAITH_ERR_INVALID;
+
+  _mls_tree_blank_ancestors(tree, 2 * index);
+  tree->leaves[index] = *leaf;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_remove(faith_mls_tree_t *tree, uint32_t index) {
+  if (!_mls_tree_valid_size(tree) || index >= tree->leaf_count ||
+      !tree->leaves[index].size)
+    return FAITH_ERR_INVALID;
+
+  uint32_t last = tree->leaf_count;
+  while (last && (last - 1 == index || !tree->leaves[last - 1].size))
+    last--;
+
+  if (!last)
+    return FAITH_ERR_INVALID;
+
+  _mls_tree_blank_ancestors(tree, 2 * index);
+  tree->leaves[index] = (faith_mls_leaf_t){0};
+
+  while (last <= tree->leaf_count / 2)
+    tree->leaf_count /= 2;
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_resolve(const faith_mls_tree_t *tree,
+                                        uint32_t             node,
+                                        faith_mls_resolution_t *out) {
+  if (!_mls_tree_valid_size(tree) || node >= _mls_tree_width(tree) || !out)
+    return FAITH_ERR_INVALID;
+
+  out->count = 0;
+
+  return _mls_tree_resolve(tree, node, out);
+}
+
+faith_status_code_t faith_mls_tree_path(const faith_mls_tree_t *tree, uint32_t leaf,
+                                     faith_mls_path_t *out) {
+  if (!_mls_tree_valid_size(tree) || leaf >= tree->leaf_count ||
+      !tree->leaves[leaf].size || !out)
+    return FAITH_ERR_INVALID;
+
+  out->count = 0;
+  for (uint32_t node = 2 * leaf; node != faith_mls_tree_root(tree);) {
+    uint32_t parent = faith_mls_tree_parent(node);
+    uint32_t sibling = node < parent ? _mls_tree_right(parent) : _mls_tree_left(parent);
+    faith_mls_path_step_t *step = &out->steps[out->count];
+    _FH_CHECK_RETURN(faith_mls_tree_resolve(tree, sibling, &step->resolution));
+
+    if (step->resolution.count) {
+      step->parent = parent;
+      step->sibling = sibling;
+      out->count++;
+    }
+
+    node = parent;
+  }
+
+  return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_tree_hash(const faith_mls_tree_t *tree, uint32_t node,
+                                     uint8_t out[FAITH_MLS_KEY_SIZE]) {
+  if (!_mls_tree_valid_size(tree) || node >= _mls_tree_width(tree) || !out)
+    return FAITH_ERR_INVALID;
+
+  return _mls_tree_hash(tree, node, 0, out);
+}
+
+faith_status_code_t faith_mls_tree_parent_hash(const faith_mls_tree_t   *tree,
+                                            const faith_mls_parent_t *parent,
+                                            uint32_t               sibling,
+                                            uint8_t out[FAITH_MLS_KEY_SIZE]) {
+  if (!_mls_tree_valid_size(tree) || !parent || !parent->present ||
+      parent->parent_hash_size > FAITH_MLS_KEY_SIZE ||
+      sibling >= _mls_tree_width(tree) || !out)
+    return FAITH_ERR_INVALID;
+
+  uint8_t input[3 * (FAITH_MLS_KEY_SIZE + 1)];
+  uint8_t hash[FAITH_MLS_KEY_SIZE];
+  size_t  size = 0;
+  _FH_CHECK_RETURN(_mls_tree_hash(tree, sibling, parent->unmerged, hash));
+  _FH_CHECK_RETURN(faith_mls_put_vector(input, sizeof(input), &size, parent->key,
+                                     sizeof(parent->key)));
+  _FH_CHECK_RETURN(faith_mls_put_vector(input, sizeof(input), &size,
+                                     parent->parent_hash,
+                                     parent->parent_hash_size));
+  _FH_CHECK_RETURN(
+      faith_mls_put_vector(input, sizeof(input), &size, hash, sizeof(hash)));
+
+  return faith_mls_digest(input, size, out);
+}
+
+faith_status_code_t faith_mls_tree_validate(const faith_mls_tree_t *tree) {
+  if (!_mls_tree_valid_size(tree))
+    return FAITH_ERR_INVALID;
+
+  bool has_leaf = false;
+  for (uint32_t node = 0; node < _mls_tree_width(tree); node++) {
+    const uint8_t *key = faith_mls_tree_key(tree, node);
+    if (!key)
+      continue;
+
+    for (uint32_t other = 0; other < node; other++) {
+      const uint8_t *prior = faith_mls_tree_key(tree, other);
+
+      if (prior && !memcmp(prior, key, FAITH_MLS_KEY_SIZE))
+        return FAITH_ERR_INVALID;
+
+      if (prior && !(node & 1) && !(other & 1) &&
+          !memcmp(faith_mls_leaf_signature_key(&tree->leaves[other / 2]),
+                  faith_mls_leaf_signature_key(&tree->leaves[node / 2]),
+                  FAITH_MLS_KEY_SIZE))
+        return FAITH_ERR_INVALID;
+    }
+
+    if (!(node & 1)) {
+      has_leaf = true;
+      continue;
+    }
+
+    const faith_mls_parent_t *parent = &tree->parents[node / 2];
+    if (parent->unmerged & ~_mls_tree_subtree_leaves(node))
+      return FAITH_ERR_INVALID;
+
+    for (uint32_t leaf = 0; leaf < tree->leaf_count; leaf++) {
+      uint32_t bit = UINT32_C(1) << leaf;
+      if (!(parent->unmerged & bit))
+        continue;
+
+      if (!tree->leaves[leaf].size)
+        return FAITH_ERR_INVALID;
+
+      for (uint32_t child = faith_mls_tree_parent(2 * leaf); child != node;
+           child = faith_mls_tree_parent(child)) {
+        const faith_mls_parent_t *p = &tree->parents[child / 2];
+        if (p->present && !(p->unmerged & bit))
+          return FAITH_ERR_INVALID;
+      }
+    }
+
+    uint8_t left[FAITH_MLS_KEY_SIZE], right[FAITH_MLS_KEY_SIZE];
+    _FH_CHECK_RETURN(faith_mls_tree_parent_hash(tree, parent, _mls_tree_right(node), left));
+    _FH_CHECK_RETURN(faith_mls_tree_parent_hash(tree, parent, _mls_tree_left(node), right));
+    bool left_matches =
+        _mls_tree_hash_child_matches(tree, _mls_tree_left(node), parent->unmerged, left);
+    bool right_matches =
+        _mls_tree_hash_child_matches(tree, _mls_tree_right(node), parent->unmerged, right);
+
+    if (left_matches == right_matches)
+      return FAITH_ERR_INVALID;
+  }
+
+  return has_leaf ? FAITH_OK : FAITH_ERR_INVALID;
+}
+
+uint32_t faith_mls_tree_parent(uint32_t node) {
+  uint32_t bit = _mls_tree_level_bit(node);
+  return (node | bit) & ~(bit << 1);
+}
+
+uint32_t faith_mls_tree_root(const faith_mls_tree_t *tree) {
+  return tree->leaf_count - 1;
+}
+
+bool faith_mls_tree_contains(uint32_t subtree, uint32_t node) {
+  uint32_t bit = _mls_tree_level_bit(subtree);
+  return node >= subtree + 1 - bit && node < subtree + bit;
+}
