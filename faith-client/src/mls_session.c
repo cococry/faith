@@ -956,3 +956,171 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
 cleanup:
   OPENSSL_cleanse(file, file_size);
   free(file);
+  return rc;
+}
+
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
+
+faith_status_code_t _faith_mls_sessions_create(faith_mls_sessions_t **out) {
+  if (!out)
+    return FAITH_ERR_INVALID;
+
+  *out = calloc(1, sizeof(**out));
+  if (!*out)
+    return FAITH_ERR_NOMEM;
+
+  if (pthread_mutex_init(&(*out)->lock, NULL) != 0) {
+    free(*out);
+    *out = NULL;
+    return FAITH_ERR_THREAD;
+  }
+
+  return FAITH_OK;
+}
+
+faith_status_code_t _faith_mls_sessions_storage(
+    faith_mls_sessions_t *sessions, const char *path,
+    const uint8_t identity_private[FAITH_ED25519_PRIVATE_KEY_SIZE]) {
+  if (!sessions || !identity_private)
+    return FAITH_ERR_INVALID;
+  if (!path)
+    return FAITH_OK;
+
+  size_t path_size = strnlen(path, sizeof(sessions->store_path));
+  if (!path_size || path_size == sizeof(sessions->store_path))
+    return FAITH_ERR_TOO_LARGE;
+
+  pthread_mutex_lock(&sessions->lock);
+  memcpy(sessions->store_path, path, path_size + 1);
+  faith_status_code_t rc =
+      _mls_session_store_key(identity_private, sessions->store_key);
+  if (rc == FAITH_OK) {
+    sessions->store_enabled = true;
+    rc = _mls_session_load_locked(sessions);
+  }
+  pthread_mutex_unlock(&sessions->lock);
+
+  return rc;
+}
+
+faith_status_code_t
+_faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
+                              faith_client_t       *client) {
+  if (!sessions || !client)
+    return FAITH_ERR_INVALID;
+
+  faith_status_code_t rc = FAITH_OK;
+  pthread_mutex_lock(&sessions->lock);
+  for (size_t i = 0; i < sessions->count && rc == FAITH_OK; i++) {
+    faith_mls_session_t *session = &sessions->items[i];
+    if (session->pending_commit) {
+      rc = _mls_session_send(client, FAITH_COMMAND_MLS_COMMIT, &session->id,
+                             session->staged.commit.data,
+                             session->staged.commit.size);
+    } else if (session->has_update) {
+      rc = _mls_session_send(client, FAITH_COMMAND_MLS_PROPOSAL, &session->id,
+                             session->update_message.data,
+                             session->update_message.size);
+    }
+  }
+  pthread_mutex_unlock(&sessions->lock);
+  return rc;
+}
+
+faith_status_code_t
+_faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
+                                   const faith_mls_join_key_t *key) {
+  if (!sessions || !key)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_join_entry_t entry = {0};
+  entry.key = *key;
+  _FH_CHECK_RETURN(faith_mls_keypackage_reference(
+      key->package, sizeof(key->package), entry.ref));
+
+  pthread_mutex_lock(&sessions->lock);
+  for (size_t i = 0; i < sessions->join_key_count; i++)
+    if (!CRYPTO_memcmp(sessions->join_keys[i].ref, entry.ref,
+                       sizeof(entry.ref))) {
+      pthread_mutex_unlock(&sessions->lock);
+      OPENSSL_cleanse(&entry, sizeof(entry));
+      return FAITH_OK;
+    }
+
+  if (sessions->join_key_count == FAITH_MLS_JOIN_KEYS_MAX) {
+    pthread_mutex_unlock(&sessions->lock);
+    OPENSSL_cleanse(&entry, sizeof(entry));
+    return FAITH_ERR_TOO_LARGE;
+  }
+
+  faith_mls_join_entry_t *keys =
+      realloc(sessions->join_keys,
+              (sessions->join_key_count + 1) * sizeof(*sessions->join_keys));
+  if (!keys) {
+    pthread_mutex_unlock(&sessions->lock);
+    OPENSSL_cleanse(&entry, sizeof(entry));
+    return FAITH_ERR_NOMEM;
+  }
+
+  sessions->join_keys = keys;
+  keys[sessions->join_key_count++] = entry;
+  faith_status_code_t rc = _mls_session_save_locked(sessions);
+  if (rc != FAITH_OK) {
+    sessions->join_key_count--;
+    OPENSSL_cleanse(&keys[sessions->join_key_count], sizeof(*keys));
+  }
+  pthread_mutex_unlock(&sessions->lock);
+  OPENSSL_cleanse(&entry, sizeof(entry));
+  return rc;
+}
+
+faith_status_code_t _faith_mls_sessions_keypackage_get(
+    faith_mls_sessions_t *sessions,
+    const uint8_t         ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
+    faith_mls_join_key_t *out) {
+  if (!sessions || !ref || !out)
+    return FAITH_ERR_INVALID;
+
+  faith_status_code_t rc = FAITH_ERR_NOT_FOUND;
+  pthread_mutex_lock(&sessions->lock);
+  for (size_t i = 0; i < sessions->join_key_count; i++)
+    if (!CRYPTO_memcmp(sessions->join_keys[i].ref, ref,
+                       FAITH_MLS_KEYPACKAGE_REF_SIZE)) {
+      *out = sessions->join_keys[i].key;
+      rc = FAITH_OK;
+      break;
+    }
+  pthread_mutex_unlock(&sessions->lock);
+  return rc;
+}
+
+faith_status_code_t _faith_mls_sessions_keypackage_discard(
+    faith_mls_sessions_t *sessions,
+    const uint8_t         ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
+  if (!sessions || !ref)
+    return FAITH_ERR_INVALID;
+
+  pthread_mutex_lock(&sessions->lock);
+  size_t index = sessions->join_key_count;
+  for (size_t i = 0; i < sessions->join_key_count; i++)
+    if (!CRYPTO_memcmp(sessions->join_keys[i].ref, ref,
+                       FAITH_MLS_KEYPACKAGE_REF_SIZE)) {
+      index = i;
+      break;
+    }
+
+  if (index == sessions->join_key_count) {
+    pthread_mutex_unlock(&sessions->lock);
+    return FAITH_ERR_NOT_FOUND;
+  }
+
+  faith_mls_join_entry_t removed = sessions->join_keys[index];
+  memmove(sessions->join_keys + index, sessions->join_keys + index + 1,
+          (sessions->join_key_count - index - 1) *
+              sizeof(*sessions->join_keys));
+  sessions->join_key_count--;
+  OPENSSL_cleanse(&sessions->join_keys[sessions->join_key_count],
+                  sizeof(*sessions->join_keys));
+  faith_status_code_t rc = _mls_session_save_locked(sessions);
