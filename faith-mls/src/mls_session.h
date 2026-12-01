@@ -31,9 +31,29 @@ faith_status_code_t _faith_mls_sessions_keypackage_discard(
     faith_mls_sessions_t *sessions,
     const uint8_t         ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
 
+faith_status_code_t _faith_mls_sessions_enable(
+    faith_mls_sessions_t *sessions, const faith_conversation_id_t *conversation,
+    const faith_auth_id_t *inviter, bool disclose_username);
+
+bool _faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
+                                 const faith_conversation_id_t *conversation);
+
 faith_status_code_t
-_faith_mls_sessions_enable(faith_mls_sessions_t          *sessions,
-                           const faith_conversation_id_t *conversation);
+_faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
+                                 const char           *username);
+
+faith_status_code_t _faith_mls_sessions_epoch_ready(
+    faith_mls_sessions_t *sessions, faith_client_t *client,
+    const faith_conversation_id_t *conversation, uint64_t epoch, bool *ready);
+
+faith_status_code_t _faith_mls_sessions_application_event(
+    faith_mls_sessions_t *sessions, faith_client_t *client, uint64_t sequence,
+    const faith_mls_message_wrapper_t *wrapper, bool *handled);
+
+faith_status_code_t _faith_mls_sessions_deliver(
+    faith_mls_sessions_t *sessions, faith_client_t *client,
+    const faith_group_packet_t *packet, const faith_auth_id_t *targets,
+    size_t count, bool *handled);
 
 faith_status_code_t _faith_mls_sessions_group_event(
     faith_mls_sessions_t *sessions, faith_client_t *client,
@@ -42,11 +62,6 @@ faith_status_code_t _faith_mls_sessions_group_event(
 faith_status_code_t _faith_mls_sessions_message_event(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     faith_event_codec_type_t type, const faith_mls_message_wrapper_t *wrapper);
-
-faith_status_code_t
-_faith_mls_sessions_update(faith_mls_sessions_t          *sessions,
-                           faith_client_t                *client,
-                           const faith_conversation_id_t *conversation);
 
 faith_status_code_t _faith_mls_sessions_group_update(
     faith_mls_sessions_t *sessions, faith_client_t *client,

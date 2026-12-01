@@ -106,9 +106,9 @@ _mls_welcome_entry(const faith_mls_proposal_t *proposal,
   const uint8_t         *package = proposal->body.package;
   faith_mls_keypackage_t kp;
   _FH_CHECK_RETURN(faith_mls_keypackage_decode(
-      package, sizeof(proposal->body.package), &kp));
+      package, proposal->package_size, &kp));
   _FH_CHECK_RETURN(faith_mls_keypackage_reference(
-      package, sizeof(proposal->body.package), reference));
+      package, proposal->package_size, reference));
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_mls_put_vector(data, sizeof(plain), &size, joiner,
                                        FAITH_MLS_KEY_SIZE));
@@ -223,6 +223,8 @@ static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t plain,
 
 static faith_status_code_t _mls_welcome_read_tree(faith_mls_span_t  extensions,
                                                   faith_mls_tree_t *out) {
+  _FH_CHECK_RETURN(faith_mls_extensions_validate(extensions.data,
+                                                  extensions.size, NULL, 0));
   faith_mls_span_t tree = {0};
   for (size_t pos = 0; pos < extensions.size;) {
     uint16_t         kind;
@@ -233,9 +235,6 @@ static faith_status_code_t _mls_welcome_read_tree(faith_mls_span_t  extensions,
 
     if (kind != FH_MLS_RATCHET_TREE_EXTENSION)
       continue;
-
-    if (tree.data)
-      return FAITH_ERR_INVALID;
 
     tree = value;
   }
@@ -326,27 +325,34 @@ _mls_welcome_read_info(const faith_conversation_id_t *id,
   _FH_CHECK_RETURN(faith_mls_tree_validate(&out->tree));
   _FH_CHECK_RETURN(_mls_welcome_verify_leaves(&out->tree, context.group_id));
   const faith_mls_span_t encoded_context = {info.data, context_end};
-  _FH_CHECK_RETURN(faith_mls_epoch_secrets(joiner, zero, encoded_context,
-                                           out->secret, NULL));
-  _FH_CHECK_RETURN(
-      faith_mls_confirmation(out->secret, context.confirmed, digest));
+  uint8_t                epoch[FAITH_MLS_KEY_SIZE];
+  faith_status_code_t    _fh_result = FAITH_OK;
+  _FH_CHECK_DEFER(
+      faith_mls_epoch_secrets(joiner, zero, encoded_context, epoch, NULL));
+  _FH_CHECK_DEFER(faith_mls_confirmation(epoch, context.confirmed, digest));
 
   if (CRYPTO_memcmp(digest, confirmation.data, sizeof(digest)))
-    return FAITH_ERR_CRYPTO;
+    _FH_RETURN_DEFER(FAITH_ERR_CRYPTO);
 
   out->id = *id;
   out->epoch = context.epoch;
   memcpy(out->confirmed, context.confirmed.data, sizeof(out->confirmed));
+  _FH_CHECK_DEFER(faith_mls_interim_hash(context.confirmed, confirmation.data,
+                                         out->interim));
+  _FH_CHECK_DEFER(faith_mls_group_set_epoch_keys(out, epoch));
 
-  return faith_mls_interim_hash(context.confirmed, confirmation.data,
-                                out->interim);
+defer:
+  OPENSSL_cleanse(epoch, sizeof(epoch));
+
+  return _fh_result;
 }
 
 static faith_status_code_t
 _mls_welcome_select_leaf(const faith_mls_tree_t     *tree,
                          const faith_mls_join_key_t *key, uint32_t *out) {
   faith_mls_leaf_t pending;
-  _FH_CHECK_RETURN(faith_mls_package_leaf(key->package, &pending));
+  _FH_CHECK_RETURN(faith_mls_package_leaf(
+      ((faith_mls_span_t){key->package, sizeof(key->package)}), &pending));
 
   for (uint32_t i = 0; i < tree->leaf_count; i++) {
     const faith_mls_leaf_t *leaf = &tree->leaves[i];

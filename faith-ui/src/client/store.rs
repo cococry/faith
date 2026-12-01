@@ -579,8 +579,8 @@ impl Store {
                     requester: id(row.get(1)?)?,
                     required,
                     username: row.get(3)?,
-                    flags: u8::from(required) * USERNAME_REQUIRED_FLAG
-                        | u8::from(mls) * MLS_REQUEST_FLAG,
+                    flags: (u8::from(required) * USERNAME_REQUIRED_FLAG)
+                        | (u8::from(mls) * MLS_REQUEST_FLAG),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -806,45 +806,49 @@ impl Store {
             return Ok(());
         }
 
-        if event.kind == faith_client::GROUP_PACKET_EVENT {
+        if matches!(
+            event.kind,
+            faith_client::GROUP_PACKET_EVENT | faith_client::AUTHENTICATED_CHAT_EVENT
+        ) {
             let (sender, packet, sent_at_ms) = event.group()?;
-            let old = conversation(&tx, packet.conversation)?;
-            let accepted_invite: Option<Id> = tx
-                .query_row(
-                    "SELECT requester FROM accepted_invites WHERE conversation=?",
-                    [packet.conversation.0.as_slice()],
-                    |row| id(row.get(0)?),
-                )
-                .optional()?;
-            let local_creation: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM local_creations WHERE conversation=?)",
-                [packet.conversation.0.as_slice()],
-                |row| row.get(0),
-            )?;
-
             let accepted = match packet.kind {
-                GroupKind::Message => old.as_ref().is_some_and(|old| {
+                GroupKind::Message if event.kind == faith_client::AUTHENTICATED_CHAT_EVENT => {
+                    packet.members.contains(&sender) && packet.members.contains(&event.auth)
+                }
+                GroupKind::Message => conversation(&tx, packet.conversation)?.is_some_and(|old| {
                     old.active
                         && old.revision == packet.revision
                         && old.members == packet.members
                         && old.members.contains(&sender)
                         && old.members.contains(&event.auth)
                 }),
+                _ if packet.members[0] != sender => false,
                 _ => {
-                    packet.members[0] == sender
-                        && match old.as_ref() {
-                            None => packet.members.contains(&event.auth),
-                            Some(_) if accepted_invite.is_some() => {
-                                accepted_invite == Some(sender)
-                                    && packet.members.contains(&event.auth)
-                            }
-                            Some(old) if local_creation => {
-                                sender == event.auth
-                                    && old.revision == packet.revision
-                                    && old.members == packet.members
-                            }
-                            Some(old) => old.members[0] == sender && packet.revision > old.revision,
+                    let old = conversation(&tx, packet.conversation)?;
+                    let accepted_invite: Option<Id> = tx
+                        .query_row(
+                            "SELECT requester FROM accepted_invites WHERE conversation=?",
+                            [packet.conversation.0.as_slice()],
+                            |row| id(row.get(0)?),
+                        )
+                        .optional()?;
+                    let local_creation: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM local_creations WHERE conversation=?)",
+                        [packet.conversation.0.as_slice()],
+                        |row| row.get(0),
+                    )?;
+                    match old.as_ref() {
+                        None => packet.members.contains(&event.auth),
+                        Some(_) if accepted_invite.is_some() => {
+                            accepted_invite == Some(sender) && packet.members.contains(&event.auth)
                         }
+                        Some(old) if local_creation => {
+                            sender == event.auth
+                                && old.revision == packet.revision
+                                && old.members == packet.members
+                        }
+                        Some(old) => old.members[0] == sender && packet.revision > old.revision,
+                    }
                 }
             };
 
@@ -910,7 +914,7 @@ impl Store {
                     let flags = event.data.get(32).copied().unwrap_or_default();
                     let required = flags & USERNAME_REQUIRED_FLAG != 0;
                     let mls = flags & MLS_REQUEST_FLAG != 0;
-                    let username = if required {
+                    let username = if required && !mls {
                         std::str::from_utf8(&event.data[33..])?
                     } else {
                         ""

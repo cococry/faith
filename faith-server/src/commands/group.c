@@ -11,6 +11,8 @@
 
 typedef struct {
   bool               uncertain;
+  bool               mls;
+  faith_device_id_t  device;
   uint64_t           client_id;
   faith_command_id_t command_id;
   faith_auth_id_t    owner;
@@ -50,8 +52,8 @@ static bool _group_command(faith_db_t *db, const char *sql) {
 static faith_status_code_t
 _group_check_approvals(faith_db_t *db, const conversation_job_t *job) {
   if (job->kind == FAITH_GROUP_CREATE)
-    _FH_CHECK_RETURN(
-        conv_claim(db, job->conversation_id, &job->owner, NULL, false));
+    _FH_CHECK_RETURN(conv_claim(db, job->conversation_id, &job->owner, NULL,
+                                false, job->mls ? &job->device : NULL));
 
   const char *values[] = {
       (const char *)job->conversation_id, (const char *)job->owner.bytes,
@@ -62,7 +64,8 @@ _group_check_approvals(faith_db_t *db, const conversation_job_t *job) {
   const int formats[] = {1, 1, 1, 1};
   PGresult *res = PQexecParams(
       db->conn,
-      "SELECT 1 FROM conversations c WHERE c.conversation_id = $1 "
+      "SELECT mls_creator_device IS NOT NULL FROM conversations c "
+      "WHERE c.conversation_id = $1 "
       "AND c.owner_id = $2 AND NOT EXISTS ("
       "SELECT 1 FROM generate_series(1, octet_length($3::bytea), 16) AS t(pos) "
       "WHERE substring($3::bytea FROM t.pos FOR 16) <> c.owner_id "
@@ -79,7 +82,10 @@ _group_check_approvals(faith_db_t *db, const conversation_job_t *job) {
   faith_status_code_t rc = FAITH_ERR_IO;
 
   if (res && PQresultStatus(res) == PGRES_TUPLES_OK)
-    rc = PQntuples(res) == 1 ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
+    rc = PQntuples(res) == 1 && (job->kind != FAITH_GROUP_MESSAGE ||
+                                 PQgetvalue(res, 0, 0)[0] == 'f')
+             ? FAITH_OK
+             : FAITH_ERR_UNAUTHORIZED;
 
   PQclear(res);
 
@@ -243,7 +249,9 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   if (cmd->payload_size < 2)
     return FAITH_ERR_INVALID;
 
-  uint16_t count = ((uint16_t)cmd->payload[0] << 8) | cmd->payload[1];
+  uint16_t       header = ((uint16_t)cmd->payload[0] << 8) | cmd->payload[1];
+  const bool     mls = (header & FAITH_GROUP_DELIVERY_MLS) != 0;
+  const uint16_t count = header & ~FAITH_GROUP_DELIVERY_MLS;
   size_t   offset = 2 + 16u * count;
 
   if (!count || count > FAITH_GROUP_MAX_TARGETS || offset > cmd->payload_size)
@@ -254,7 +262,8 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   _FH_CHECK_RETURN(faith_group_decode(cmd->payload + offset,
                                       cmd->payload_size - offset, &packet));
 
-  if (packet.kind != FAITH_GROUP_UPDATE && count != packet.n_members)
+  if ((mls && packet.kind != FAITH_GROUP_CREATE) ||
+      (packet.kind != FAITH_GROUP_UPDATE && count != packet.n_members))
     return FAITH_ERR_INVALID;
 
   bool member = false, target = false;
@@ -274,6 +283,8 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   if (!job)
     return FAITH_ERR_NOMEM;
 
+  job->mls = mls;
+  job->device = cl->ident.device_id;
   job->owner = packet.members[0];
   job->kind = packet.kind;
   job->revision = packet.revision;

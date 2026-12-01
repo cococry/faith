@@ -119,8 +119,14 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
   sess->command_count++;
   s->command_count++;
 
+  const uint8_t keypackage_header[] = {0, FAITH_MLS_VERSION, 0, 5};
+  faith_mls_keypackage_t standalone;
   if (cmd.type == FAITH_COMMAND_MLS_KEYPACKAGE &&
-      cmd.payload_size == FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE) {
+      (cmd.payload_size == FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE ||
+       (cmd.payload_size > FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE &&
+        !memcmp(cmd.payload, keypackage_header, sizeof(keypackage_header)) &&
+        faith_mls_keypackage_decode(cmd.payload, cmd.payload_size,
+                                    &standalone) == FAITH_OK))) {
     time_t              package_now = time(NULL);
     faith_status_code_t rc =
         package_now < 0 ? FAITH_ERR_SSL

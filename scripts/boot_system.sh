@@ -43,9 +43,6 @@ docker compose --env-file .local/system.env up -d --build --wait db
 docker compose --env-file .local/system.env run --build --rm --no-deps migrate
 docker compose --env-file .local/system.env up -d --no-deps --scale "api=$instances" --wait api
 
-for project in faith-proto faith-client faith-client/test; do
-  (cd "$project" && cc -o nob nob.c && ./nob)
-done
 printf '\nSystem ready.' 
 i=1
 while [ "$i" -le "$instances" ]; do

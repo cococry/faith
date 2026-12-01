@@ -2,18 +2,19 @@
 
 #include "mls_path.h"
 
-typedef enum {
+enum {
   FH_MLS_PROPOSAL_ADD = 1,
   FH_MLS_PROPOSAL_UPDATE = 2,
   FH_MLS_PROPOSAL_REMOVE = 3,
-} faith_mls_proposal_type_t;
+};
 
 typedef struct {
   uint16_t type;
+  uint16_t package_size;
   uint32_t sender;
   uint8_t  reference[FAITH_MLS_KEYPACKAGE_REF_SIZE];
   union {
-    uint8_t          package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
+    uint8_t          package[FAITH_MLS_KEYPACKAGE_MAX_SIZE];
     faith_mls_leaf_t update;
     uint32_t         remove;
   } body;
@@ -38,9 +39,8 @@ faith_status_code_t
 faith_mls_proposal_ref(faith_mls_span_t authenticated,
                        uint8_t          out[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
 
-faith_status_code_t faith_mls_package_leaf(
-    const uint8_t     package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE],
-    faith_mls_leaf_t *leaf);
+faith_status_code_t faith_mls_package_leaf(faith_mls_span_t package,
+                                           faith_mls_leaf_t *leaf);
 
 faith_status_code_t faith_mls_apply_proposals(
     const faith_mls_tree_t *tree, faith_mls_span_t group_id, uint32_t committer,

@@ -1,5 +1,6 @@
 #include "dispatch.h"
 
+#include <faith-proto/codec/group.h>
 #include <faith-proto/codec/helpers.h>
 #include <faith-proto/codec/mls.h>
 #include <time.h>
@@ -16,7 +17,8 @@ typedef struct {
   faith_mls_delivery_t        delivery;
   uint64_t                    expires_at;
   size_t                      event_count;
-  db_events_job_t             events[FAITH_MLS_PROPOSALS_MAX + 1];
+  db_events_job_t             events[2 * FAITH_GROUP_MAX_MEMBERS];
+  uint8_t                     ready[FAITH_MLS_EPOCH_READY_SIZE];
   faith_event_codec_type_t    event_type;
   faith_body_size_t           payload_size;
   uint8_t                     payload[];
@@ -29,7 +31,10 @@ static faith_status_code_t _mls_enqueue(faith_db_t *db, mls_job_t *job,
 static faith_status_code_t _mls_offer(faith_db_t *db, mls_job_t *job,
                                       const char *owner, const char *creator);
 static faith_status_code_t _mls_broadcast(faith_db_t *db, mls_job_t *job);
-static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job);
+static faith_status_code_t _mls_ready(faith_db_t *db, mls_job_t *job,
+                                      uint64_t epoch);
+static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job,
+                                        uint64_t epoch);
 static faith_status_code_t _mls_resolve(faith_db_t *db, mls_job_t *job,
                                         faith_mls_change_t *change);
 static faith_status_code_t _mls_change(faith_db_t *db, mls_job_t *job,
@@ -62,15 +67,20 @@ static faith_status_code_t _mls_row(PGresult *res) {
 
 static faith_status_code_t _mls_enqueue(faith_db_t *db, mls_job_t *job,
                                         const char *auth, const char *device) {
-  if (job->event_count == FAITH_MLS_PROPOSALS_MAX + 1)
+  if (job->event_count == sizeof(job->events) / sizeof(job->events[0]))
     return FAITH_ERR_OVERFLOW;
 
   db_events_job_t *event = &job->events[job->event_count++];
-  *event = (db_events_job_t){.operation = DB_EVENTS_INSERT,
-                             .in_transaction = true,
-                             .event = {.type = job->event_type,
-                                       .data = job->payload,
-                                       .data_size = job->payload_size}};
+  *event = (db_events_job_t){
+      .operation = DB_EVENTS_INSERT,
+      .in_transaction = true,
+      .event = {.type = job->event_type,
+                .data = job->event_type == FAITH_EVENT_MLS_EPOCH_READY
+                            ? job->ready
+                            : job->payload,
+                .data_size = job->event_type == FAITH_EVENT_MLS_EPOCH_READY
+                                 ? sizeof(job->ready)
+                                 : job->payload_size}};
   memcpy(event->auth_id.bytes, auth, FAITH_AUTH_ID_SIZE);
   memcpy(event->device_id.bytes, device, FAITH_DEVICE_ID_SIZE);
 
@@ -151,7 +161,22 @@ static faith_status_code_t _mls_broadcast(faith_db_t *db, mls_job_t *job) {
   return rc;
 }
 
-static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job) {
+static faith_status_code_t _mls_ready(faith_db_t *db, mls_job_t *job,
+                                      uint64_t epoch) {
+  uint8_t *data = job->ready;
+  size_t   offset = 0;
+  FAITH_APPEND_RETURN(data, sizeof(job->ready), offset,
+                      job->wrapper.conversation_id.bytes,
+                      FAITH_CONVERSATION_ID_SIZE);
+  FAITH_ENCODE_U64_BE_RETURN(data, sizeof(job->ready), offset, epoch);
+  job->event_type = FAITH_EVENT_MLS_EPOCH_READY;
+
+  return _mls_broadcast(db, job);
+}
+
+static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job,
+                                        uint64_t epoch) {
+  bool        added = false;
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,
                           NULL, (const char *)job->wrapper.message};
   const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE,
@@ -177,9 +202,10 @@ static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job) {
         3, NULL, values, lengths, formats, 1);
     faith_status_code_t rc = _mls_row(res);
 
-    if (rc == FAITH_OK)
+    if (rc == FAITH_OK) {
+      added = true;
       rc = _mls_enqueue(db, job, PQgetvalue(res, 0, 0), PQgetvalue(res, 0, 1));
-    else if (rc == FAITH_ERR_UNAUTHORIZED) {
+    } else if (rc == FAITH_ERR_UNAUTHORIZED) {
       PQclear(res);
       res = PQexecParams(
           db->conn,
@@ -195,7 +221,21 @@ static faith_status_code_t _mls_welcome(faith_db_t *db, mls_job_t *job) {
       return rc;
   }
 
-  return FAITH_OK;
+  if (!added)
+    return FAITH_OK;
+
+  PGresult *res = PQexecParams(
+      db->conn,
+      "SELECT NOT EXISTS (SELECT 1 FROM mls_admissions a JOIN devices d "
+      "ON d.auth_id = a.recipient_id AND d.device_id = a.device_id "
+      "WHERE a.conversation_id = $1 AND a.leaf_index IS NOT NULL "
+      "AND a.welcome IS NULL AND d.revoke_at IS NULL)",
+      1, NULL, values, lengths, formats, 1);
+  faith_status_code_t rc = _mls_row(res);
+  bool                ready = rc == FAITH_OK && PQgetvalue(res, 0, 0)[0] != 0;
+  PQclear(res);
+
+  return ready ? _mls_ready(db, job, epoch) : rc;
 }
 
 static faith_status_code_t _mls_resolve(faith_db_t *db, mls_job_t *job,
@@ -382,7 +422,12 @@ static faith_status_code_t _mls_commit(faith_db_t *db, mls_job_t *job,
   faith_status_code_t rc = _mls_row(res);
   PQclear(res);
 
-  return rc;
+  _FH_CHECK_RETURN(rc);
+  for (size_t i = 0; i < job->delivery.count; i++)
+    if (job->delivery.changes[i].kind == FAITH_MLS_ADD)
+      return FAITH_OK;
+
+  return _mls_ready(db, job, job->delivery.epoch + 1);
 }
 
 static faith_status_code_t _mls_restore(faith_db_t *db, mls_job_t *job,
@@ -462,8 +507,10 @@ static faith_status_code_t _mls_route(faith_db_t *db, mls_job_t *job,
                    job->type == FAITH_COMMAND_MLS_COMMIT;
 
   if (job->type == FAITH_COMMAND_MLS_WELCOME)
-    return epoch && is_creator ? _mls_welcome(db, job) : FAITH_ERR_UNAUTHORIZED;
+    return epoch && is_creator ? _mls_welcome(db, job, epoch)
+                               : FAITH_ERR_UNAUTHORIZED;
 
+  const bool application = job->type == FAITH_COMMAND_MLS_APPLICATION;
   const bool retry = job->type == FAITH_COMMAND_MLS_COMMIT && epoch &&
                      job->delivery.epoch == epoch - 1 &&
                      (size_t)PQgetlength(conversation, 0, commit_column) ==
@@ -471,7 +518,8 @@ static faith_status_code_t _mls_route(faith_db_t *db, mls_job_t *job,
                      !memcmp(PQgetvalue(conversation, 0, commit_column),
                              job->wrapper.message, job->wrapper.message_size);
 
-  if (!retry && (job->delivery.epoch != epoch || (!handshake && !epoch)))
+  if (!retry &&
+      (job->delivery.epoch != epoch || (!handshake && !application && !epoch)))
     return FAITH_ERR_UNAUTHORIZED;
 
   const char *values[] = {(const char *)job->wrapper.conversation_id.bytes,

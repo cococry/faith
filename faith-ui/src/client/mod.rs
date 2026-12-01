@@ -1,7 +1,12 @@
+#[cfg(test)]
+mod mls_delivery_tests;
 mod store;
 
 use crate::{platform::window::PlatformWaker, profiles::UsernameSettings};
-use faith_client::{Client, Config, EventKind, GroupKind, GroupPacket, Id};
+use faith_client::{
+    Client, Config, EventKind, GroupKind, GroupPacket, Id, MlsCiphertextDirection,
+    MlsCiphertextObserver,
+};
 use nix::{
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::eventfd::{EfdFlags, EventFd},
@@ -32,6 +37,28 @@ const REQUEST_COMMAND: u64 = 2;
 const RESPONSE_COMMAND: u64 = 3;
 const COMMAND_ACCEPTED: u64 = 2;
 const RECONNECT_FORBIDDEN: u64 = 1;
+
+fn log_mls_ciphertext(direction: MlsCiphertextDirection, conversation: Id, data: &[u8]) {
+    struct Hex<'a>(&'a [u8]);
+
+    impl std::fmt::Display for Hex<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            for byte in self.0 {
+                write!(f, "{byte:02x}")?;
+            }
+
+            Ok(())
+        }
+    }
+
+    tracing::info!(
+        ?direction,
+        %conversation,
+        bytes = data.len(),
+        ciphertext = %Hex(data),
+        "MLS PrivateMessage on the wire"
+    );
+}
 
 #[derive(Clone)]
 pub struct Request {
@@ -231,13 +258,16 @@ impl Session {
 
                         None => UsernameSettings::load(&thread_profile)?,
                     };
-                    let client = Client::new_with_options(
+                    let client = Client::new_with_mls_observer(
                         config,
                         claim
                             .as_ref()
                             .and_then(|settings| settings.username.as_deref()),
                         enable_mls,
+                        tracing::enabled!(tracing::Level::INFO)
+                            .then_some(log_mls_ciphertext as MlsCiphertextObserver),
                     )?;
+                    client.set_disclosure_username(username.username.as_deref())?;
                     let (auth, _) = client.identity()?;
                     store.remember_auth(auth)?;
                     let disclosed = store.usernames()?.into();
@@ -261,6 +291,7 @@ impl Session {
                         selected: None,
                         restored_conversation,
                         inflight: None,
+                        waiting_for_conversation: None,
                         status: "Connecting…".into(),
                         notices: VecDeque::new(),
                         generation: 0,
@@ -383,6 +414,7 @@ struct Worker {
     selected: Option<Id>,
     restored_conversation: Option<Id>,
     inflight: Option<Inflight>,
+    waiting_for_conversation: Option<Id>,
     status: String,
     notices: VecDeque<String>,
     generation: u64,
@@ -440,7 +472,7 @@ impl Worker {
     fn send_pending(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(self.authorized, "not authorized yet");
         anyhow::ensure!(self.inflight.is_none(), "Waiting for delivery confirmation");
-        let (packet, targets) = self
+        let (mut packet, mut targets) = self
             .store
             .pending()?
             .ok_or_else(|| anyhow::anyhow!("no pending delivery"))?;
@@ -476,7 +508,27 @@ impl Worker {
             }
         }
 
-        self.client.deliver_group(&packet, &targets)?;
+        if packet.kind == GroupKind::Message
+            && let Some(chat) = self
+                .store
+                .conversation(packet.conversation)?
+                .filter(|chat| chat.active)
+        {
+            packet.revision = chat.revision;
+            packet.members.clone_from(&chat.members);
+            targets = chat.members;
+        }
+
+        self.waiting_for_conversation = None;
+        if let Err(error) = self.client.deliver_group(&packet, &targets) {
+            if error.is_delivery_pending() {
+                self.waiting_for_conversation = Some(packet.conversation);
+                self.status = "Waiting for the conversation to become ready".into();
+                return Ok(());
+            }
+            return Err(error.into());
+        }
+
         self.inflight = Some(Inflight {
             deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
             result: false,
@@ -485,6 +537,16 @@ impl Worker {
 
         self.status.clear();
         Ok(())
+    }
+
+    fn retry_waiting_delivery(&mut self, conversation: Id) {
+        if self.authorized
+            && self.inflight.is_none()
+            && self.waiting_for_conversation == Some(conversation)
+            && let Err(error) = self.send_pending()
+        {
+            self.notice(format!("Pending retry: {error}"));
+        }
     }
 
     fn deliver(
@@ -629,6 +691,7 @@ impl Worker {
             Command::Discard => {
                 anyhow::ensure!(self.inflight.is_none(), "Wait for delivery to finish");
                 self.store.discard_pending()?;
+                self.waiting_for_conversation = None;
                 self.sent_invites.clear();
                 self.status = if self.authorized {
                     "Connected"
@@ -801,6 +864,7 @@ impl Worker {
                     EventKind::Disconnected | EventKind::ServerDisconnect => {
                         self.authorized = false;
                         self.inflight = None;
+                        self.waiting_for_conversation = None;
                         self.sent_invites.clear();
                         self.automatic_attempts.clear();
                         self.responding = None;
@@ -888,6 +952,10 @@ impl Worker {
                         );
                     }
 
+                    EventKind::ConversationWritable => {
+                        self.retry_waiting_delivery(event.ids[0]);
+                    }
+
                     EventKind::GroupReceived => {
                         if self.selected.is_none() {
                             self.selected = self.store.chats(self.auth)?.first().map(|c| c.id);
@@ -903,6 +971,7 @@ impl Worker {
                             inflight.echo = true;
                             self.sent_invites.clear();
                         }
+                        self.retry_waiting_delivery(event.ids[0]);
                     }
 
                     EventKind::CommandResult if event.group_result().is_some() => {
