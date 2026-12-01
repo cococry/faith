@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mls_epoch.h"
+#include "mls_private.h"
 #include "mls_proposal.h"
 
 typedef struct {
@@ -10,15 +11,18 @@ typedef struct {
   uint8_t leaf[FAITH_MLS_KEY_SIZE];
 } faith_mls_join_key_t;
 
-typedef struct {
+typedef struct faith_mls_group {
   faith_conversation_id_t  id;
   uint64_t                 epoch;
   faith_mls_tree_t         tree;
   faith_mls_private_tree_t local;
   uint8_t                  signing[FAITH_MLS_KEY_SIZE];
-  uint8_t                  secret[FAITH_MLS_KEY_SIZE];
+  uint8_t                       init_secret[FAITH_MLS_KEY_SIZE];
   uint8_t                  confirmed[FAITH_MLS_KEY_SIZE];
   uint8_t                  interim[FAITH_MLS_KEY_SIZE];
+  faith_mls_application_state_t application;
+  uint8_t                       membership[FAITH_MLS_KEY_SIZE];
+  uint8_t                       tree_hash[FAITH_MLS_KEY_SIZE];
 } faith_mls_group_t;
 
 typedef struct {
@@ -47,6 +51,10 @@ faith_status_code_t faith_mls_group_context(const faith_mls_group_t *group,
                                             faith_mls_buffer_t      *out);
 
 bool faith_mls_group_active(const faith_mls_group_t *group);
+
+faith_status_code_t
+faith_mls_group_set_epoch_keys(faith_mls_group_t *group,
+                               const uint8_t      epoch[FAITH_MLS_KEY_SIZE]);
 
 faith_status_code_t
 faith_mls_group_update_proposal(const faith_mls_group_t  *group,

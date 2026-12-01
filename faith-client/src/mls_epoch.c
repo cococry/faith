@@ -7,7 +7,7 @@ static const faith_mls_span_t empty;
 static bool _mls_epoch_context_valid(const faith_mls_context_t *context);
 static faith_status_code_t _mls_epoch_membership(
     faith_mls_span_t frame, faith_mls_span_t context, faith_mls_span_t auth,
-    const uint8_t epoch[FAITH_MLS_KEY_SIZE], uint8_t out[FAITH_MLS_KEY_SIZE]);
+    const uint8_t key[FAITH_MLS_KEY_SIZE], uint8_t out[FAITH_MLS_KEY_SIZE]);
 
 static bool _mls_epoch_context_valid(const faith_mls_context_t *context) {
   return context->group_id.size &&
@@ -18,7 +18,7 @@ static bool _mls_epoch_context_valid(const faith_mls_context_t *context) {
 
 static faith_status_code_t _mls_epoch_membership(
     faith_mls_span_t frame, faith_mls_span_t context, faith_mls_span_t auth,
-    const uint8_t epoch[FAITH_MLS_KEY_SIZE], uint8_t out[FAITH_MLS_KEY_SIZE]) {
+    const uint8_t key[FAITH_MLS_KEY_SIZE], uint8_t out[FAITH_MLS_KEY_SIZE]) {
   faith_mls_buffer_t content;
   content.size = 0;
   FAITH_APPEND_RETURN(content.data, sizeof(content.data), content.size,
@@ -28,17 +28,8 @@ static faith_status_code_t _mls_epoch_membership(
   FAITH_APPEND_RETURN(content.data, sizeof(content.data), content.size,
                       auth.data, auth.size);
 
-  uint8_t             key[FAITH_MLS_KEY_SIZE];
-  faith_status_code_t _fh_result = FAITH_OK;
-  _FH_CHECK_DEFER(
-      faith_mls_derive(epoch, "membership", empty, key, sizeof(key)));
-  _FH_CHECK_DEFER(faith_mls_hmac(
-      key, ((faith_mls_span_t){content.data, content.size}), out));
-
-defer:
-  OPENSSL_cleanse(key, sizeof(key));
-
-  return _fh_result;
+  return faith_mls_hmac(key, (faith_mls_span_t){content.data, content.size},
+                        out);
 }
 
 /* ======================== */
@@ -284,7 +275,7 @@ faith_mls_public_sign(faith_mls_span_t frame, faith_mls_span_t context,
 
 faith_status_code_t faith_mls_public_auth_encode(
     faith_mls_buffer_t *frame, faith_mls_span_t context,
-    const uint8_t  epoch[FAITH_MLS_KEY_SIZE],
+    const uint8_t  key[FAITH_MLS_KEY_SIZE],
     const uint8_t  signature[FAITH_ED25519_SIGNATURE_SIZE],
     const uint8_t *confirmation) {
   const size_t tbs_size = frame->size;
@@ -301,7 +292,7 @@ faith_status_code_t faith_mls_public_auth_encode(
   const faith_mls_span_t auth = {frame->data + tbs_size,
                                  frame->size - tbs_size};
   _FH_CHECK_RETURN(_mls_epoch_membership(
-      ((faith_mls_span_t){frame->data, tbs_size}), context, auth, epoch, tag));
+      ((faith_mls_span_t){frame->data, tbs_size}), context, auth, key, tag));
 
   return faith_mls_put_vector(frame->data, sizeof(frame->data), &frame->size,
                               tag, sizeof(tag));
@@ -309,9 +300,9 @@ faith_status_code_t faith_mls_public_auth_encode(
 
 faith_status_code_t faith_mls_public_auth_verify(
     const uint8_t *data, size_t size, size_t auth_offset, uint8_t type,
-    faith_mls_span_t context, const uint8_t epoch[FAITH_MLS_KEY_SIZE],
+    faith_mls_span_t context, const uint8_t key[FAITH_MLS_KEY_SIZE],
     const uint8_t signer[FAITH_MLS_KEY_SIZE], faith_mls_public_auth_t *out) {
-  if (!data || !epoch || !signer || !out || (type != 2 && type != 3))
+  if (!data || !key || !signer || !out || (type != 2 && type != 3))
     return FAITH_ERR_INVALID;
 
   size_t                  pos = auth_offset, len;
@@ -334,7 +325,7 @@ faith_status_code_t faith_mls_public_auth_verify(
   uint8_t tag[FAITH_MLS_KEY_SIZE];
   _FH_CHECK_RETURN(
       _mls_epoch_membership(((faith_mls_span_t){data, auth_offset}), context,
-                            auth.serialized, epoch, tag));
+                            auth.serialized, key, tag));
   if (CRYPTO_memcmp(tag, auth.membership, sizeof(tag)))
     return FAITH_ERR_CRYPTO;
 

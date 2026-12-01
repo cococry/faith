@@ -41,6 +41,7 @@ fn main() {
         .file(client.join("src/mls_group.c"))
         .file(client.join("src/mls_session.c"))
         .file(client.join("src/mls_path.c"))
+        .file(client.join("src/mls_private.c"))
         .file(client.join("src/mls_proposal.c"))
         .file(client.join("src/mls_tree.c"))
         .file(client.join("src/mls_welcome.c"))

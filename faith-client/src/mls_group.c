@@ -128,8 +128,8 @@ static faith_status_code_t _mls_group_auth(const faith_mls_group_t *group,
 
   return faith_mls_public_auth_verify(
       wire.data, wire.size, body_end, type, _mls_group_buf(&context),
-      group->secret, faith_mls_leaf_signature_key(&group->tree.leaves[sender]),
-      out);
+      group->membership,
+      faith_mls_leaf_signature_key(&group->tree.leaves[sender]), out);
 }
 
 static faith_status_code_t
@@ -172,7 +172,7 @@ _mls_group_proposal_wire(const faith_mls_group_t    *group,
                                          _mls_group_buf(&context),
                                          group->signing, signature));
   _FH_CHECK_RETURN(faith_mls_public_auth_encode(
-      out, _mls_group_buf(&context), group->secret, signature, NULL));
+      out, _mls_group_buf(&context), group->membership, signature, NULL));
 
   if (reference) {
     const faith_mls_span_t authenticated = {
@@ -287,22 +287,22 @@ _mls_group_advance(const faith_mls_group_t *old, faith_mls_span_t frame,
       faith_mls_confirmed_hash(prior, frame, signature, next->confirmed));
 
   faith_mls_buffer_t context;
-  _FH_CHECK_RETURN(faith_mls_group_context(next, next->epoch, &context));
-  uint8_t             init[FAITH_MLS_KEY_SIZE];
+  _FH_CHECK_RETURN(
+      _mls_group_context(next, &next->tree, next->epoch, &context));
+  uint8_t             epoch[FAITH_MLS_KEY_SIZE];
   faith_status_code_t _fh_result = FAITH_OK;
-  _FH_CHECK_DEFER(
-      faith_mls_derive(old->secret, "init", empty, init, sizeof(init)));
-  _FH_CHECK_DEFER(
-      faith_mls_joiner_secret(init, commit, _mls_group_buf(&context), joiner));
+  _FH_CHECK_DEFER(faith_mls_joiner_secret(old->init_secret, commit,
+                                          _mls_group_buf(&context), joiner));
   _FH_CHECK_DEFER(faith_mls_epoch_secrets(
-      joiner, zero, _mls_group_buf(&context), next->secret, welcome));
-  _FH_CHECK_DEFER(faith_mls_confirmation(
-      next->secret, _mls_group_confirmed(next), confirmation));
+      joiner, zero, _mls_group_buf(&context), epoch, welcome));
+  _FH_CHECK_DEFER(
+      faith_mls_confirmation(epoch, _mls_group_confirmed(next), confirmation));
   _FH_CHECK_DEFER(faith_mls_interim_hash(_mls_group_confirmed(next),
                                          confirmation, next->interim));
+  _FH_CHECK_DEFER(faith_mls_group_set_epoch_keys(next, epoch));
 
 defer:
-  OPENSSL_cleanse(init, sizeof(init));
+  OPENSSL_cleanse(epoch, sizeof(epoch));
 
   return _fh_result;
 }
@@ -332,6 +332,21 @@ _mls_group_use_local_update(const faith_mls_tree_t     *tree,
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
+faith_status_code_t
+faith_mls_group_set_epoch_keys(faith_mls_group_t *group,
+                               const uint8_t      epoch[FAITH_MLS_KEY_SIZE]) {
+  _FH_CHECK_RETURN(faith_mls_derive(epoch, "init", empty, group->init_secret,
+                                    sizeof(group->init_secret)));
+  _FH_CHECK_RETURN(faith_mls_derive(epoch, "membership", empty,
+                                    group->membership,
+                                    sizeof(group->membership)));
+
+  _FH_CHECK_RETURN(faith_mls_tree_hash(
+      &group->tree, faith_mls_tree_root(&group->tree), group->tree_hash));
+
+  return faith_mls_secret_tree_init(&group->application, &group->tree, epoch);
+}
+
 faith_status_code_t faith_mls_group_create(const faith_conversation_id_t *id,
                                            const faith_mls_join_key_t    *key,
                                            faith_mls_group_t             *out) {
@@ -341,21 +356,24 @@ faith_status_code_t faith_mls_group_create(const faith_conversation_id_t *id,
   faith_mls_group_t   staged = {.id = *id};
   faith_mls_leaf_t    leaf;
   uint32_t            index;
-  uint8_t             tag[FAITH_MLS_KEY_SIZE];
+  uint8_t             tag[FAITH_MLS_KEY_SIZE], epoch[FAITH_MLS_KEY_SIZE];
   faith_status_code_t _fh_result = FAITH_OK;
-  _FH_CHECK_DEFER(faith_mls_package_leaf(key->package, &leaf));
+  _FH_CHECK_DEFER(faith_mls_package_leaf(
+      ((faith_mls_span_t){key->package, sizeof(key->package)}), &leaf));
   _FH_CHECK_DEFER(
       faith_mls_leaf_verify(&leaf, _mls_group_id(&staged), 0));
   _FH_CHECK_DEFER(faith_mls_tree_add(&staged.tree, &leaf, &index));
   _FH_CHECK_DEFER(
       faith_mls_private_init(&staged.tree, index, key->leaf, &staged.local));
-  _FH_CHECK_DEFER(faith_random_bytes(staged.secret, sizeof(staged.secret)));
-  _FH_CHECK_DEFER(faith_mls_confirmation(staged.secret, empty, tag));
+  _FH_CHECK_DEFER(faith_random_bytes(epoch, sizeof(epoch)));
+  _FH_CHECK_DEFER(faith_mls_confirmation(epoch, empty, tag));
   _FH_CHECK_DEFER(faith_mls_interim_hash(empty, tag, staged.interim));
+  _FH_CHECK_DEFER(faith_mls_group_set_epoch_keys(&staged, epoch));
   memcpy(staged.signing, key->signing, sizeof(staged.signing));
   *out = staged;
 
 defer:
+  OPENSSL_cleanse(epoch, sizeof(epoch));
   OPENSSL_cleanse(&staged, sizeof(staged));
 
   return _fh_result;
@@ -367,7 +385,14 @@ faith_status_code_t faith_mls_group_context(const faith_mls_group_t *group,
   if (!group || !out || !group->tree.leaf_count)
     return FAITH_ERR_INVALID;
 
-  return _mls_group_context(group, &group->tree, epoch, out);
+  const faith_mls_context_t context = {
+      .group_id = _mls_group_id(group),
+      .epoch = epoch,
+      .tree_hash = {group->tree_hash, sizeof(group->tree_hash)},
+      .confirmed = _mls_group_confirmed(group)};
+  out->size = 0;
+
+  return faith_mls_context_encode(&context, out);
 }
 
 bool faith_mls_group_active(const faith_mls_group_t *group) {
@@ -479,8 +504,9 @@ faith_status_code_t faith_mls_group_commit(
   _FH_CHECK_DEFER(_mls_group_advance(
       group, ((faith_mls_span_t){frame->data + 2, frame->size - 2}), signature,
       path.commit, &out->next, joiner, welcome, confirmation));
-  _FH_CHECK_DEFER(faith_mls_public_auth_encode(
-      frame, _mls_group_buf(&context), group->secret, signature, confirmation));
+  _FH_CHECK_DEFER(faith_mls_public_auth_encode(frame, _mls_group_buf(&context),
+                                               group->membership, signature,
+                                               confirmation));
 
   if (frame->size > FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX)
     _FH_RETURN_DEFER(FAITH_ERR_OVERFLOW);
@@ -567,7 +593,9 @@ faith_status_code_t faith_mls_group_apply_commit(
   if (changes.removed & (UINT32_C(1) << local.leaf)) {
     /* removed members can read the Commit before erasing their state */
     OPENSSL_cleanse(&next.local, sizeof(next.local));
-    OPENSSL_cleanse(next.secret, sizeof(next.secret));
+    OPENSSL_cleanse(next.init_secret, sizeof(next.init_secret));
+    OPENSSL_cleanse(next.membership, sizeof(next.membership));
+    OPENSSL_cleanse(&next.application, sizeof(next.application));
     OPENSSL_cleanse(next.signing, sizeof(next.signing));
     next.epoch++;
     _FH_CHECK_DEFER(faith_mls_confirmed_hash(

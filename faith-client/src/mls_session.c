@@ -27,6 +27,17 @@ typedef struct {
 } faith_mls_join_entry_t;
 
 typedef struct {
+  uint16_t type;
+  uint32_t sender;
+  uint8_t  reference[FAITH_MLS_KEYPACKAGE_REF_SIZE];
+  union {
+    uint8_t          package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
+    faith_mls_leaf_t update;
+    uint32_t         remove;
+  } body;
+} faith_mls_legacy_proposal_t;
+
+typedef struct {
   faith_conversation_id_t  id;
   faith_auth_id_t          inviter;
   bool                     has_inviter;
@@ -49,7 +60,29 @@ typedef struct {
   size_t               deferred_target_count;
   uint8_t              deferred_text[FAITH_GROUP_MAX_TEXT];
   bool                 has_deferred_group;
+  uint64_t             ready_epoch;
+  uint64_t             announced_epoch;
+  uint64_t             announcing_epoch;
+  bool                 disclose_username;
 } faith_mls_session_t;
+
+#define FH_MLS_LEGACY_GROUP_SIZE offsetof(faith_mls_group_t, application)
+#define FH_MLS_GROUP_GROWTH                                                    \
+  (sizeof(faith_mls_group_t) - FH_MLS_LEGACY_GROUP_SIZE)
+#define FH_MLS_PROPOSAL_GROWTH                                                 \
+  ((sizeof(faith_mls_proposal_t) - sizeof(faith_mls_legacy_proposal_t)) *         \
+   FAITH_MLS_PROPOSALS_MAX)
+#define FH_MLS_LEGACY_SESSION_SIZE                                             \
+  (offsetof(faith_mls_session_t, ready_epoch) - 2 * FH_MLS_GROUP_GROWTH -        \
+   FH_MLS_PROPOSAL_GROWTH)
+#define FH_MLS_V2_SESSION_SIZE                                                 \
+  (sizeof(faith_mls_session_t) - FH_MLS_PROPOSAL_GROWTH)
+
+_Static_assert(offsetof(faith_mls_legacy_proposal_t, body) ==
+                   offsetof(faith_mls_proposal_t, body),
+               "the proposal payload stays at the same offset");
+_Static_assert(FH_MLS_PROPOSAL_GROWTH % _Alignof(faith_mls_session_t) == 0,
+               "the old proposal array must have the same tail alignment");
 
 struct faith_mls_sessions {
   pthread_mutex_t         lock;
@@ -130,6 +163,10 @@ _mls_session_validate_state(const faith_mls_session_t *items, size_t count,
                             size_t                        key_count);
 static faith_status_code_t
 _mls_session_save_locked(faith_mls_sessions_t *sessions);
+static faith_status_code_t _mls_session_upgrade_group(faith_mls_group_t *group);
+static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
+                                                const uint8_t *legacy,
+                                                uint8_t version);
 static faith_status_code_t
 _mls_session_load_locked(faith_mls_sessions_t *sessions);
 
@@ -184,10 +221,8 @@ _mls_session_stage(faith_mls_sessions_t *sessions, faith_mls_session_t *session,
 
   uint64_t now;
   _FH_CHECK_RETURN(_mls_session_now(&now));
-  faith_mls_commit_t staged = {0};
   _FH_CHECK_RETURN(faith_mls_group_commit(&session->group, proposals, count,
-                                          references, now, &staged));
-  session->staged = staged;
+                                          references, now, &session->staged));
   session->pending_commit = true;
   session->staged_proposal_count = cached_count;
   faith_status_code_t rc = _mls_session_save_locked(sessions);
@@ -213,15 +248,18 @@ _mls_session_keypackage(faith_mls_sessions_t *sessions,
   faith_mls_proposal_t proposal = {
       .type = FH_MLS_PROPOSAL_ADD,
       .sender = session->active ? session->group.local.leaf : 0};
-  if (message.size != sizeof(proposal.body.package))
+  if (message.size > sizeof(proposal.body.package))
     return FAITH_ERR_INVALID;
 
-  memcpy(proposal.body.package, message.data, message.size);
-  _FH_CHECK_RETURN(faith_mls_keypackage_reference(proposal.body.package,
-                                                  sizeof(proposal.body.package),
+  _FH_CHECK_RETURN(faith_mls_keypackage_reference(message.data, message.size,
                                                   proposal.reference));
-  faith_mls_leaf_t leaf;
-  _FH_CHECK_RETURN(faith_mls_package_leaf(proposal.body.package, &leaf));
+  proposal.package_size = message.size;
+  memcpy(proposal.body.package, message.data, message.size);
+  for (size_t i = 0; i < session->proposal_count; i++)
+    if (!memcmp(session->proposals[i].reference, proposal.reference,
+                sizeof(proposal.reference)))
+      return FAITH_OK;
+
   if (session->proposal_count == FAITH_MLS_PROPOSALS_MAX)
     return FAITH_ERR_TOO_LARGE;
 
@@ -342,6 +380,7 @@ _mls_session_commit(faith_mls_sessions_t *sessions,
   }
 
   session->group = next;
+  OPENSSL_cleanse(&next, sizeof(next));
   memcpy(session->last_commit, wrapper->message, wrapper->message_size);
   session->last_commit_size = wrapper->message_size;
   OPENSSL_cleanse(&session->last_welcome, sizeof(session->last_welcome));
@@ -391,6 +430,7 @@ _mls_session_welcome(faith_mls_sessions_t              *sessions,
     OPENSSL_cleanse(&key, sizeof(key));
     _FH_CHECK_RETURN(rc);
     session->group = joined;
+    OPENSSL_cleanse(&joined, sizeof(joined));
     session->active = true;
     memcpy(consumed_ref, delivery.changes[i].ref,
            FAITH_MLS_KEYPACKAGE_REF_SIZE);
@@ -668,6 +708,15 @@ _mls_session_validate_state(const faith_mls_session_t *items, size_t count,
         session->deferred_group.text != NULL)
       return FAITH_ERR_INVALID;
 
+    for (size_t j = 0; j < session->proposal_count; j++) {
+      const faith_mls_proposal_t *proposal = &session->proposals[j];
+      if (proposal->type == FH_MLS_PROPOSAL_ADD) {
+        faith_mls_keypackage_t package;
+        _FH_CHECK_RETURN(faith_mls_keypackage_decode(
+            proposal->body.package, proposal->package_size, &package));
+      }
+    }
+
     if (session->pending_commit &&
         (!session->staged.commit.size ||
          session->staged.commit.size > sizeof(session->staged.commit.data) ||
@@ -724,12 +773,6 @@ _mls_session_save_locked(faith_mls_sessions_t *sessions) {
   if (plain_size > FAITH_MLS_STORE_MAX || plain_size > UINT32_MAX)
     return FAITH_ERR_TOO_LARGE;
 
-  faith_status_code_t rc = _mls_session_validate_state(
-      sessions->items, sessions->count, sessions->join_keys,
-      sessions->join_key_count);
-  if (rc != FAITH_OK)
-    return rc;
-
   uint8_t *plain = malloc(plain_size);
   uint8_t *file = malloc(28 + plain_size + 16);
   if (!plain || !file) {
@@ -739,7 +782,7 @@ _mls_session_save_locked(faith_mls_sessions_t *sessions) {
   }
 
   uint32_t metadata[5] = {
-      1, sizeof(faith_mls_session_t), sizeof(faith_mls_join_entry_t),
+      3, sizeof(faith_mls_session_t), sizeof(faith_mls_join_entry_t),
       (uint32_t)sessions->count, (uint32_t)sessions->join_key_count};
   memcpy(plain, metadata, sizeof(metadata));
   size_t offset = sizeof(metadata);
@@ -756,15 +799,16 @@ _mls_session_save_locked(faith_mls_sessions_t *sessions) {
   header[8] = 0;
   header[9] = 0;
   header[10] = 0;
-  header[11] = 1;
+  header[11] = 3;
   header[12] = (uint8_t)(plain_size >> 24);
   header[13] = (uint8_t)(plain_size >> 16);
   header[14] = (uint8_t)(plain_size >> 8);
   header[15] = (uint8_t)plain_size;
-  rc = RAND_bytes(header + 16, 12) == 1
-           ? _mls_session_seal(sessions->store_key, header, plain, plain_size,
-                               file + 28, file + 28 + plain_size)
-           : FAITH_ERR_SSL;
+  faith_status_code_t rc =
+      RAND_bytes(header + 16, 12) == 1
+          ? _mls_session_seal(sessions->store_key, header, plain, plain_size,
+                              file + 28, file + 28 + plain_size)
+          : FAITH_ERR_SSL;
   OPENSSL_cleanse(plain, plain_size);
   free(plain);
   if (rc != FAITH_OK) {
@@ -829,6 +873,73 @@ _mls_session_save_locked(faith_mls_sessions_t *sessions) {
 }
 
 static faith_status_code_t
+_mls_session_upgrade_group(faith_mls_group_t *group) {
+  if (!faith_mls_group_active(group))
+    return FAITH_OK;
+
+  uint8_t epoch[FAITH_MLS_KEY_SIZE];
+  memcpy(epoch, group->init_secret, sizeof(epoch));
+  faith_status_code_t rc = faith_mls_group_set_epoch_keys(group, epoch);
+  OPENSSL_cleanse(epoch, sizeof(epoch));
+
+  return rc;
+}
+
+static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
+                                                const uint8_t *legacy,
+                                                uint8_t version) {
+  const size_t proposals = offsetof(faith_mls_session_t, proposals);
+  const size_t tail = proposals + sizeof(session->proposals);
+  uint8_t     *out = (uint8_t *)session;
+  size_t       legacy_proposals = proposals;
+  size_t       end = sizeof(*session);
+  if (version == 1) {
+    /* the v1 file did not have the groups' application state or ready epochs */
+    const size_t first =
+        offsetof(faith_mls_session_t, group) + FH_MLS_LEGACY_GROUP_SIZE;
+    const size_t second = offsetof(faith_mls_session_t, staged) +
+                          offsetof(faith_mls_commit_t, next) +
+                          FH_MLS_LEGACY_GROUP_SIZE;
+    memcpy(out, legacy, first);
+    memcpy(out + first + FH_MLS_GROUP_GROWTH, legacy + first,
+           second - first - FH_MLS_GROUP_GROWTH);
+    memcpy(out + second + FH_MLS_GROUP_GROWTH, legacy + second - FH_MLS_GROUP_GROWTH,
+           proposals - second - FH_MLS_GROUP_GROWTH);
+    legacy_proposals -= 2 * FH_MLS_GROUP_GROWTH;
+    end = offsetof(faith_mls_session_t, ready_epoch);
+  } else {
+    memcpy(out, legacy, proposals);
+  }
+
+  const size_t legacy_tail = legacy_proposals +
+                             FAITH_MLS_PROPOSALS_MAX * sizeof(faith_mls_legacy_proposal_t);
+  memcpy(out + tail, legacy + legacy_tail, end - tail);
+  if (session->proposal_count > FAITH_MLS_PROPOSALS_MAX)
+    return FAITH_ERR_INVALID;
+
+  for (size_t i = 0; i < session->proposal_count; i++) {
+    faith_mls_proposal_t *proposal = &session->proposals[i];
+    const size_t size = sizeof(faith_mls_legacy_proposal_t);
+    memcpy(proposal, legacy + legacy_proposals + i * size, size);
+    proposal->package_size = proposal->type == FH_MLS_PROPOSAL_ADD
+                                 ? FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE
+                                 : 0;
+  }
+
+  if (version == 2)
+    return FAITH_OK;
+
+  if (session->active) {
+    _FH_CHECK_RETURN(_mls_session_upgrade_group(&session->group));
+    session->ready_epoch = session->group.epoch + 1;
+  }
+
+  return session->pending_commit
+             ? _mls_session_upgrade_group(&session->staged.next)
+             : FAITH_OK;
+}
+
+static faith_status_code_t
 _mls_session_load_locked(faith_mls_sessions_t *sessions) {
   if (!sessions->store_enabled)
     return FAITH_OK;
@@ -861,7 +972,7 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
                         ((uint32_t)file[13] << 16) | ((uint32_t)file[14] << 8) |
                         file[15];
   if (memcmp(file, "FMLSST01", 8) || file[8] || file[9] || file[10] ||
-      file[11] != 1 || plain_size != file_size - 44 ||
+      file[11] < 1 || file[11] > 3 || plain_size != file_size - 44 ||
       plain_size < 5 * sizeof(uint32_t)) {
     rc = FAITH_ERR_INVALID;
     goto cleanup;
@@ -883,14 +994,17 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
   uint32_t metadata[5];
   memcpy(metadata, plain, sizeof(metadata));
   size_t expected = sizeof(metadata);
-  if (metadata[0] != 1 || metadata[1] != sizeof(faith_mls_session_t) ||
+  const size_t record_size = file[11] == 1   ? FH_MLS_LEGACY_SESSION_SIZE
+                             : file[11] == 2 ? FH_MLS_V2_SESSION_SIZE
+                                             : sizeof(faith_mls_session_t);
+  if (metadata[0] != file[11] || metadata[1] != record_size ||
       metadata[2] != sizeof(faith_mls_join_entry_t) ||
       metadata[3] > FAITH_MLS_SESSIONS_MAX ||
       metadata[4] > FAITH_MLS_JOIN_KEYS_MAX ||
-      metadata[3] > (SIZE_MAX - expected) / sizeof(faith_mls_session_t)) {
+      metadata[3] > (SIZE_MAX - expected) / record_size) {
     rc = FAITH_ERR_INVALID;
   } else {
-    expected += metadata[3] * sizeof(faith_mls_session_t);
+    expected += metadata[3] * record_size;
     if (metadata[4] > (SIZE_MAX - expected) / sizeof(faith_mls_join_entry_t))
       rc = FAITH_ERR_INVALID;
     else
@@ -902,7 +1016,7 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
   if (rc == FAITH_OK && expected != plain_size)
     rc = FAITH_ERR_INVALID;
   if (rc == FAITH_OK && metadata[3]) {
-    items = malloc(metadata[3] * sizeof(*items));
+    items = calloc(metadata[3], sizeof(*items));
     if (!items)
       rc = FAITH_ERR_NOMEM;
   }
@@ -913,17 +1027,27 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
   }
   if (rc == FAITH_OK) {
     size_t offset = sizeof(metadata);
-    if (metadata[3])
-      memcpy(items, plain + offset, metadata[3] * sizeof(*items));
-    offset += metadata[3] * sizeof(*items);
+    if (file[11] < 3) {
+      for (size_t i = 0; i < metadata[3] && rc == FAITH_OK; i++)
+        rc = _mls_session_upgrade(&items[i], plain + offset + i * record_size,
+                                   file[11]);
+    } else if (metadata[3]) {
+      memcpy(items, plain + offset, metadata[3] * record_size);
+    }
+
+    offset += metadata[3] * record_size;
     if (metadata[4])
       memcpy(keys, plain + offset, metadata[4] * sizeof(*keys));
-    rc = _mls_session_validate_state(items, metadata[3], keys, metadata[4]);
+    if (rc == FAITH_OK)
+      rc = _mls_session_validate_state(items, metadata[3], keys, metadata[4]);
   }
 
   if (rc == FAITH_OK) {
-    for (size_t i = 0; i < metadata[3]; i++)
+    for (size_t i = 0; i < metadata[3]; i++) {
       items[i].deferred_group.text = NULL;
+      items[i].announcing_epoch = 0;
+    }
+
     if (sessions->items) {
       OPENSSL_cleanse(sessions->items,
                       sessions->count * sizeof(*sessions->items));
