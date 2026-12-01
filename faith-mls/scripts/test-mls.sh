@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
     cat <<'HELP'
 Usage: ./scripts/test-mls.sh [--vectors-only | --rfc-checks]
+Set MLSPP_SOURCE_DIR to an external MLSpp checkout.
 HELP
 }
 
@@ -23,8 +24,14 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 client="$repo/faith-client"
 mls="$repo/faith-mls"
 ui="$repo/faith-ui"
-reference="$repo/reference/mlspp"
+reference="${MLSPP_SOURCE_DIR:-$repo/reference/mlspp}"
 reference_build="${MLSPP_BUILD_DIR:-$reference/build}"
+
+if [[ ! -f "$reference/CMakeLists.txt" ]]; then
+    printf 'Set MLSPP_SOURCE_DIR to an MLSpp source checkout.\n' >&2
+    exit 1
+fi
+
 test_dir=$(mktemp -d)
 db=
 server_pid=
