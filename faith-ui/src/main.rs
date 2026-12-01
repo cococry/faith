@@ -2098,6 +2098,24 @@ fn navigation(
         hit_padding: 8.0,
         ..ui.style()
     });
+    let chats_selected = app.page.is_chat();
+
+    if icon(
+        ui,
+        gpu,
+        "nav-chats",
+        if chats_selected {
+            CHATS_SELECTED
+        } else {
+            CHATS
+        },
+        chats_selected,
+        "Conversations",
+    )? {
+        action = Action::Chats;
+    }
+
+    ui.set_position(16.0, 144.0);
     let accounts_selected = matches!(
         app.page,
         Page::Accounts | Page::Create | Page::CreateUsername
@@ -2118,24 +2136,6 @@ fn navigation(
         action = Action::Choose;
     }
 
-    ui.set_position(16.0, 144.0);
-
-    let chats_selected = app.page.is_chat();
-
-    if icon(
-        ui,
-        gpu,
-        "nav-chats",
-        if chats_selected {
-            CHATS_SELECTED
-        } else {
-            CHATS
-        },
-        chats_selected,
-        "Conversations",
-    )? {
-        action = Action::Chats;
-    }
     ui.set_position(16.0, 200.0);
     let contacts_selected = matches!(app.page, Page::Contacts(_));
 
@@ -3852,13 +3852,18 @@ fn confirmation_text(
 
 // Start the window and run the blocking UI loop.
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(if cfg!(debug_assertions) {
-            tracing::Level::INFO
-        } else {
-            tracing::Level::WARN
-        })
-        .init();
+    use tracing::level_filters::LevelFilter;
+
+    let default_level = if cfg!(debug_assertions) {
+        LevelFilter::INFO
+    } else {
+        LevelFilter::WARN
+    };
+    let level = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|level| level.parse::<LevelFilter>().ok())
+        .unwrap_or(default_level);
+    tracing_subscriber::fmt().with_max_level(level).init();
 
     // Read startup options and the local TLS configuration.
     let matches = cli::Cli::command().get_matches();

@@ -5,18 +5,18 @@
 #define FH_MLS_TREE_LEAVES   FAITH_GROUP_MAX_MEMBERS
 #define FH_MLS_TREE_NODES    (2 * FH_MLS_TREE_LEAVES - 1)
 #define FH_MLS_TREE_DEPTH    5
-#define FH_MLS_LEAF_MAX_SIZE 512
+#define FH_MLS_LEAF_MAX_SIZE FAITH_MLS_LEAF_MAX_SIZE
 #define FH_MLS_TREE_MAX_WIRE_SIZE                                              \
   (FH_MLS_TREE_LEAVES * (FH_MLS_LEAF_MAX_SIZE + 2) +                           \
    (FH_MLS_TREE_LEAVES - 1) *                                                  \
        (2 * FAITH_MLS_KEY_SIZE + FH_MLS_TREE_LEAVES * 4 + 6) +                 \
    4)
 
-typedef enum {
+enum {
   FH_MLS_LEAF_KEYPACKAGE = 1,
   FH_MLS_LEAF_UPDATE = 2,
   FH_MLS_LEAF_COMMIT = 3,
-} faith_mls_leaf_source_t;
+};
 
 typedef struct {
   uint8_t  wire[FH_MLS_LEAF_MAX_SIZE];

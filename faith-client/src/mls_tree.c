@@ -300,10 +300,16 @@ faith_status_code_t faith_mls_leaf_decode(const uint8_t *data, size_t size,
   size_t credential_offset = (size_t)(value - data) - start,
          credential_size = len;
 
+  const uint8_t *capabilities = NULL;
+  size_t         capabilities_size = 0;
   for (size_t i = 0; i < 5; i++) {
     FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, value, len);
     if (len % sizeof(uint16_t))
       return FAITH_ERR_INVALID;
+    if (i == 2) {
+      capabilities = value;
+      capabilities_size = len;
+    }
   }
 
   size_t  source_offset = pos - start;
@@ -336,16 +342,8 @@ faith_status_code_t faith_mls_leaf_decode(const uint8_t *data, size_t size,
   }
 
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, value, len);
-  for (size_t ext = 0; ext < len;) {
-    uint16_t       type;
-    const uint8_t *extension;
-    size_t         extension_size;
-    FAITH_DECODE_U16_BE_RETURN(value, len, ext, type);
-    FAITH_DECODE_MLS_VECTOR_RETURN(value, len, ext, extension, extension_size);
-    (void)type;
-    (void)extension;
-    (void)extension_size;
-  }
+  _FH_CHECK_RETURN(faith_mls_extensions_validate(value, len, capabilities,
+                                                  capabilities_size));
 
   const size_t tbs_size = pos - start;
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, value, len);
@@ -373,13 +371,17 @@ const uint8_t *faith_mls_leaf_signature_key(const faith_mls_leaf_t *leaf) {
 }
 
 const uint8_t *faith_mls_tree_key(const faith_mls_tree_t *tree, uint32_t node) {
+
   if (!_mls_tree_valid_size(tree) || node >= _mls_tree_width(tree))
     return NULL;
 
-  if (node & 1)
-    return tree->parents[node / 2].present ? tree->parents[node / 2].key : NULL;
+  const bool     is_parent = (node % 2) != 0;
+  const uint32_t index = node / 2;
 
-  return tree->leaves[node / 2].size ? tree->leaves[node / 2].wire + 1 : NULL;
+  if (is_parent)
+    return tree->parents[index].present ? tree->parents[index].key : NULL;
+
+  return tree->leaves[index].size ? tree->leaves[index].wire + 1 : NULL;
 }
 
 faith_status_code_t faith_mls_tree_decode(const uint8_t *data, size_t size,
@@ -481,6 +483,7 @@ faith_status_code_t faith_mls_tree_add(faith_mls_tree_t       *tree,
       (tree->leaf_count && !_mls_tree_valid_size(tree)))
     return FAITH_ERR_INVALID;
 
+  /* verify uniqueness of all leaf node keys in the tree */
   if (tree->leaf_count && !_mls_tree_leaf_keys_unique(tree, leaf, UINT32_MAX))
     return FAITH_ERR_INVALID;
 

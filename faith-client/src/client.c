@@ -42,14 +42,6 @@
 
 static bool g_log_enable_tracing = true;
 
-typedef atomic_uint_fast64_t client_request_id_t;
-
-typedef enum {
-  CLIENT_RECONNECT_STOP = 0,
-  CLIENT_RECONNECT_AUTOMATIC,
-  CLIENT_RECONNECT_MANUAL,
-} client_reconnect_action_t;
-
 typedef struct {
   EVP_PKEY *keypair;
   uint8_t   public_key[FAITH_ED25519_PUBLIC_KEY_SIZE];
@@ -116,8 +108,6 @@ struct faith_client {
   SSL     *ssl;
   SSL_CTX *ssl_ctx;
 
-  uint16_t proto_ver;
-
   faith_mls_pending_keypackage_t *mls_keypackages;
   size_t                          mls_keypackage_count;
   faith_mls_sessions_t           *mls_sessions;
@@ -128,17 +118,10 @@ struct faith_client {
 
   faith_envl_stc_device_link_req_t *pending_device_link_req;
 
-  uint64_t server_reconnect_after;
-
   uint64_t nonce_tmp;
 
-  faith_client_reconnect_policy_t  reconnect_policy;
-  faith_client_disconnect_reason_t disconnect_reason;
-
   uint64_t reconnect_after_ms;
-  uint64_t banned_until_ms;
-
-  int manual_reconnect_requested, auto_reconnect_allowed;
+  bool     auto_reconnect_allowed;
 
   pthread_mutex_t reconnect_lock;
   pthread_cond_t  reconnect_cond;
@@ -149,9 +132,14 @@ struct faith_client {
   atomic_bool                 event_stream_ready;
   faith_client_store_event_fn store_event;
   void                       *store_event_context;
+  faith_client_mls_ciphertext_fn mls_ciphertext;
+  void                          *mls_ciphertext_context;
   buffered_event_slot_t       ev_reorder_window[EV_REORDER_WINDOW_SIZE];
 };
 
+static void
+_client_notify_mls_chat_result(faith_client_t                        *client,
+                               const faith_envl_stc_command_result_t *res);
 static void
 _client_notify_command_result(faith_client_t                        *client,
                               const faith_envl_stc_command_result_t *res);
@@ -173,118 +161,121 @@ static faith_status_code_t _client_write_frame_sync(SSL                   *ssl,
                                                     faith_frame_msg_type_t type,
                                                     uint8_t *payload,
                                                     size_t   payload_size);
-static faith_status_code_t _client_client_push_event_ex(
+static faith_status_code_t _client_push_event_ex(
     faith_client_t *client, faith_event_type_t type, uint64_t value0,
-    uint64_t value1, uint8_t value0_128[16], uint8_t value1_128[16],
+    uint64_t value1, const uint8_t value0_128[16], const uint8_t value1_128[16],
     const char *message, char *chat_message, size_t chat_message_size);
-static faith_status_code_t _client_client_push_event(faith_client_t    *client,
-                                                     faith_event_type_t type,
-                                                     uint64_t           value0,
-                                                     uint64_t           value1,
-                                                     const char *message);
-static int                 _client_client_is_running(faith_client_t *client);
-static int                 _client_client_init_sock(const char *host, int port);
+static faith_status_code_t _client_push_event(faith_client_t    *client,
+                                              faith_event_type_t type,
+                                              uint64_t           value0,
+                                              uint64_t           value1,
+                                              const char *message);
+static int                 _client_is_running(faith_client_t *client);
+static int                 _client_init_sock(const char *host, int port);
 static void                _client_sleep_ms(unsigned ms);
 static faith_status_code_t
                 _client_pending_commands_expire(faith_client_t *client);
 static void     _client_sleep_heartbeat_interval(faith_client_t *client);
-static uint32_t _client_client_next_backoff_ms(uint32_t current);
-static faith_status_code_t _client_client_send_command(
+static uint32_t _client_next_backoff_ms(uint32_t current);
+static faith_status_code_t _client_send_command(
     faith_client_t *client, uint8_t *payload, size_t payload_size,
     faith_command_type_t type,
     void (*on_result)(faith_client_t                        *client,
                       const faith_envl_stc_command_result_t *res),
     const faith_conversation_id_t *offer_keypackage_for);
-static SSL_CTX *_client_client_create_ssl_ctx(faith_client_t *client);
-static SSL *_client_client_create_ssl_conn(faith_client_t *client, SSL_CTX *ctx,
-                                           int sockfd);
-static void _client_client_cleanup_connection(faith_client_t *client);
-static faith_status_code_t _client_client_init_ssl(faith_client_t *client);
+static SSL_CTX *_client_create_ssl_ctx(faith_client_t *client);
+static SSL *_client_create_ssl_conn(faith_client_t *client, SSL_CTX *ctx,
+                                    int sockfd);
+static void _client_cleanup_connection(faith_client_t *client);
+static faith_status_code_t _client_init_ssl(faith_client_t *client);
 static faith_status_code_t
-_client_client_send_ping_sync(SSL *ssl, uint64_t nonce, uint64_t sent_at_ms);
+_client_send_ping_sync(SSL *ssl, uint64_t nonce, uint64_t sent_at_ms);
 static void *_client_pinger(void *arg);
 static void
-_client_client_clear_pending_device_link_request(faith_client_t *client);
-static void _client_client_handle_pong(faith_client_t *client,
-                                       faith_frame_t  *frame);
+_client_clear_pending_device_link_request(faith_client_t *client);
+static void _client_handle_pong(faith_client_t *client,
+                                faith_frame_t  *frame);
 static faith_status_code_t
-_client_client_handle_disconnect(faith_client_t         *client,
-                                 const faith_envelope_t *envl);
-static faith_status_code_t _client_client_send_ack_until(faith_client_t *client,
-                                                         uint64_t seq_num);
-static faith_status_code_t _client_client_handle_event_conversation_created(
+_client_handle_disconnect(faith_client_t         *client,
+                          const faith_envelope_t *envl);
+static faith_status_code_t _client_send_ack_until(faith_client_t *client,
+                                                  uint64_t seq_num);
+static faith_status_code_t _client_handle_event_conversation_created(
     faith_client_t *client, const faith_envl_stc_event_t *event);
 static faith_status_code_t
-_client_client_dispatch_event(faith_client_t               *client,
-                              const faith_envl_stc_event_t *event);
+_client_dispatch_event(faith_client_t               *client,
+                       const faith_envl_stc_event_t *event);
 static faith_status_code_t
-_client_client_buffer_event(faith_client_t               *client,
-                            const faith_envl_stc_event_t *event);
+_client_buffer_event(faith_client_t               *client,
+                     const faith_envl_stc_event_t *event);
 static faith_status_code_t
-_client_client_drain_reorder_buffer(faith_client_t *client);
+_client_drain_reorder_buffer(faith_client_t *client);
 static faith_status_code_t
-_client_client_process_event(faith_client_t               *client,
-                             const faith_envl_stc_event_t *event,
-                             bool *o_saw_duplicate, bool *o_made_progress);
+_client_process_event(faith_client_t               *client,
+                      const faith_envl_stc_event_t *event,
+                      bool *o_saw_duplicate, bool *o_made_progress);
 static faith_status_code_t
-_client_client_handle_event(faith_client_t         *client,
-                            const faith_envelope_t *envl);
+_client_handle_event(faith_client_t         *client,
+                     const faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_event_batch(faith_client_t         *client,
-                                  const faith_envelope_t *envl);
+_client_handle_event_batch(faith_client_t         *client,
+                           const faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_command_result(faith_client_t         *client,
-                                     const faith_envelope_t *envl);
+_client_handle_command_result(faith_client_t         *client,
+                              const faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl);
+_client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_msg_send(faith_client_t *client, faith_envelope_t *envl);
+_client_handle_msg_send(faith_client_t *client, faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_device_link_request(faith_client_t   *client,
-                                          faith_envelope_t *envl);
+_client_handle_device_link_request(faith_client_t   *client,
+                                   faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_device_auth_response_ack(faith_client_t   *client,
-                                               faith_envelope_t *envl);
+_client_handle_device_auth_response_ack(faith_client_t   *client,
+                                        faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_device_auth_response_failed(faith_client_t   *client,
-                                                  faith_envelope_t *envl);
+_client_handle_device_auth_response_failed(faith_client_t   *client,
+                                           faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_device_link_cancelled(faith_client_t   *client,
-                                            faith_envelope_t *envl);
+_client_handle_device_link_cancelled(faith_client_t   *client,
+                                     faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_handle_envelope(faith_client_t *client, faith_frame_t *frame);
+_client_handle_envelope(faith_client_t *client, faith_frame_t *frame);
 static void *_client_reader(void *arg);
-static void  _client_client_run_connected(faith_client_t *client);
+static void  _client_run_connected(faith_client_t *client);
 static faith_status_code_t
-_client_client_send_envelope(SSL *ssl, const faith_envelope_t *envl);
+_client_send_envelope(SSL *ssl, const faith_envelope_t *envl);
 static faith_status_code_t
-_client_client_send_envelope_locked(faith_client_t         *client,
-                                    const faith_envelope_t *envl);
+_client_send_envelope_locked(faith_client_t         *client,
+                             const faith_envelope_t *envl);
 static faith_status_code_t
-_client_faith_client_send_hello(faith_client_t *client);
+_client_send_hello(faith_client_t *client);
 static faith_status_code_t
-_client_client_handle_challenge(faith_client_t   *client,
-                                faith_envelope_t *challenge_envl);
-static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
-                                                         int *authorized);
-static client_reconnect_action_t
-_client_client_wait_for_reconnect_permission(faith_client_t *client);
-static void *_client_faith_client_thread_routine(void *arg);
+_client_handle_challenge(faith_client_t   *client,
+                         faith_envelope_t *challenge_envl);
+static faith_status_code_t _client_make_handshake(faith_client_t *client,
+                                                  int *authorized);
+static bool  _client_wait_for_reconnect_permission(faith_client_t *client);
+static void *_client_thread_routine(void *arg);
 static void  _client_ignore_sigpipe(void);
 static int   _client_write_identity(const char                   *path,
                                     const client_side_identity_t *ident);
 static int   _client_read_identity(const char             *path,
                                    client_side_identity_t *ident);
 static faith_status_code_t
-_client_client_new_identity(client_side_identity_t *o_ident,
-                            const char             *identity_path);
-static faith_status_code_t _client_client_gen_device_auth_respone_signature(
-    faith_client_t *client, const faith_envl_stc_device_link_req_t *req,
-    uint8_t o_signature[FAITH_ED25519_SIGNATURE_SIZE], size_t *o_signature_size,
-    faith_device_link_response_type_t type);
+_client_new_identity(client_side_identity_t *o_ident,
+                     const char             *identity_path);
 static faith_status_code_t
 _client_send_command_result_event(faith_client_t                        *client,
                                   const faith_envl_stc_command_result_t *res);
+
+static void
+_client_notify_mls_chat_result(faith_client_t                        *client,
+                               const faith_envl_stc_command_result_t *res) {
+  faith_envl_stc_command_result_t result = *res;
+  result.type = FAITH_COMMAND_GROUP_DELIVER;
+  _client_send_command_result_event(client, &result);
+}
 
 static void
 _client_notify_command_result(faith_client_t                        *client,
@@ -544,9 +535,9 @@ defer:
   return _fh_result;
 }
 
-static faith_status_code_t _client_client_push_event_ex(
+static faith_status_code_t _client_push_event_ex(
     faith_client_t *client, faith_event_type_t type, uint64_t value0,
-    uint64_t value1, uint8_t value0_128[16], uint8_t value1_128[16],
+    uint64_t value1, const uint8_t value0_128[16], const uint8_t value1_128[16],
     const char *message, char *chat_message, size_t chat_message_size) {
   if (!client)
     return FAITH_ERR_INVALID;
@@ -600,16 +591,16 @@ static faith_status_code_t _client_client_push_event_ex(
   return FAITH_OK;
 }
 
-static faith_status_code_t _client_client_push_event(faith_client_t    *client,
-                                                     faith_event_type_t type,
-                                                     uint64_t           value0,
-                                                     uint64_t           value1,
-                                                     const char *message) {
-  return _client_client_push_event_ex(client, type, value0, value1, NULL, NULL,
-                                      message, NULL, 0);
+static faith_status_code_t _client_push_event(faith_client_t    *client,
+                                              faith_event_type_t type,
+                                              uint64_t           value0,
+                                              uint64_t           value1,
+                                              const char *message) {
+  return _client_push_event_ex(client, type, value0, value1, NULL, NULL,
+                               message, NULL, 0);
 }
 
-static int _client_client_is_running(faith_client_t *client) {
+static int _client_is_running(faith_client_t *client) {
   int running;
 
   pthread_mutex_lock(&client->lock);
@@ -619,7 +610,7 @@ static int _client_client_is_running(faith_client_t *client) {
   return running;
 }
 
-static int _client_client_init_sock(const char *host, int port) {
+static int _client_init_sock(const char *host, int port) {
   int                sockfd = -1;
   struct sockaddr_in serveraddr;
 
@@ -716,7 +707,7 @@ static void _client_sleep_heartbeat_interval(faith_client_t *client) {
   const uint64_t poll_ms = 250;
   const uint64_t deadline_ms = faith_now_ms() + interval_ms;
 
-  while (_client_client_is_running(client) && atomic_load(&client->connected)) {
+  while (_client_is_running(client) && atomic_load(&client->connected)) {
     _client_pending_commands_expire(client);
 
     uint64_t now_ms = faith_now_ms();
@@ -729,7 +720,7 @@ static void _client_sleep_heartbeat_interval(faith_client_t *client) {
   }
 }
 
-static uint32_t _client_client_next_backoff_ms(uint32_t current) {
+static uint32_t _client_next_backoff_ms(uint32_t current) {
   if (current < 250)
     return 250;
 
@@ -744,7 +735,7 @@ static uint32_t _client_client_next_backoff_ms(uint32_t current) {
   return current;
 }
 
-static faith_status_code_t _client_client_send_command(
+static faith_status_code_t _client_send_command(
     faith_client_t *client, uint8_t *payload, size_t payload_size,
     faith_command_type_t type,
     void (*on_result)(faith_client_t                        *client,
@@ -799,9 +790,18 @@ static faith_status_code_t _client_client_send_command(
   cmd_envl.sender_id = client->ident.auth_id;
   cmd_envl.body = body;
   cmd_envl.body_size = body_size;
-  _FH_CHECK_DEFER(_client_client_send_envelope_locked(client, &cmd_envl));
+  _FH_CHECK_DEFER(_client_send_envelope_locked(client, &cmd_envl));
 
   free(body);
+
+  if (type == FAITH_COMMAND_MLS_APPLICATION && client->mls_ciphertext) {
+    faith_mls_message_wrapper_t wrapper;
+    if (faith_mls_message_wrapper_decode(payload, payload_size, &wrapper) ==
+        FAITH_OK)
+      client->mls_ciphertext(client->mls_ciphertext_context, true,
+                             &wrapper.conversation_id, wrapper.message,
+                             wrapper.message_size);
+  }
 
   if (g_log_enable_tracing) {
     char cmd_id_hex[33];
@@ -827,7 +827,7 @@ defer:
   return _fh_result;
 }
 
-static SSL_CTX *_client_client_create_ssl_ctx(faith_client_t *client) {
+static SSL_CTX *_client_create_ssl_ctx(faith_client_t *client) {
   SSL_CTX *ctx = NULL;
 
   ctx = SSL_CTX_new(TLS_client_method());
@@ -880,8 +880,8 @@ static SSL_CTX *_client_client_create_ssl_ctx(faith_client_t *client) {
   return ctx;
 }
 
-static SSL *_client_client_create_ssl_conn(faith_client_t *client, SSL_CTX *ctx,
-                                           int sockfd) {
+static SSL *_client_create_ssl_conn(faith_client_t *client, SSL_CTX *ctx,
+                                    int sockfd) {
   if (!client || !ctx || sockfd < 0)
     return NULL;
 
@@ -924,7 +924,7 @@ static SSL *_client_client_create_ssl_conn(faith_client_t *client, SSL_CTX *ctx,
   return ssl;
 }
 
-static void _client_client_cleanup_connection(faith_client_t *client) {
+static void _client_cleanup_connection(faith_client_t *client) {
   if (!client) {
     return;
   }
@@ -953,15 +953,15 @@ static void _client_client_cleanup_connection(faith_client_t *client) {
   }
 }
 
-static faith_status_code_t _client_client_init_ssl(faith_client_t *client) {
+static faith_status_code_t _client_init_ssl(faith_client_t *client) {
   if (!client)
     return FAITH_ERR_INVALID;
 
-  int fd = _client_client_init_sock(client->host, client->port);
+  int fd = _client_init_sock(client->host, client->port);
 
   if (fd < 0) {
-    _client_client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
-                              "Client connection failed. Server down?");
+    _client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
+                       "Client connection failed. Server down?");
 
     return FAITH_ERR_IO;
   }
@@ -971,20 +971,20 @@ static faith_status_code_t _client_client_init_ssl(faith_client_t *client) {
   pthread_mutex_unlock(&client->lock);
 
   SSL_CTX *ctx = NULL;
-  ctx = _client_client_create_ssl_ctx(client);
+  ctx = _client_create_ssl_ctx(client);
 
   if (!ctx) {
-    _client_client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
-                              "TLS context creation failed");
+    _client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
+                       "TLS context creation failed");
 
     return FAITH_ERR_SSL;
   }
 
-  SSL *ssl = _client_client_create_ssl_conn(client, ctx, fd);
+  SSL *ssl = _client_create_ssl_conn(client, ctx, fd);
 
   if (!ssl) {
-    _client_client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
-                              "TLS connection failed");
+    _client_push_event(client, FAITH_EVENT_ERROR, 0, 0,
+                       "TLS connection failed");
 
     return FAITH_ERR_SSL;
   }
@@ -996,7 +996,7 @@ static faith_status_code_t _client_client_init_ssl(faith_client_t *client) {
 }
 
 static faith_status_code_t
-_client_client_send_ping_sync(SSL *ssl, uint64_t nonce, uint64_t sent_at_ms) {
+_client_send_ping_sync(SSL *ssl, uint64_t nonce, uint64_t sent_at_ms) {
 
   if (!ssl)
     return FAITH_ERR_INVALID;
@@ -1018,7 +1018,7 @@ _client_client_send_ping_sync(SSL *ssl, uint64_t nonce, uint64_t sent_at_ms) {
 static void *_client_pinger(void *arg) {
   faith_client_t *client = arg;
 
-  while (atomic_load(&client->connected) && _client_client_is_running(client)) {
+  while (atomic_load(&client->connected) && _client_is_running(client)) {
     uint64_t sent_at_ms = faith_now_ms();
     uint64_t nonce;
     _FH_CHECK(faith_random_bytes((uint8_t *)&nonce, sizeof(nonce)));
@@ -1038,7 +1038,7 @@ static void *_client_pinger(void *arg) {
 
     pthread_mutex_lock(&client->write_lock);
     faith_status_code_t rc =
-        _client_client_send_ping_sync(client->ssl, nonce, sent_at_ms);
+        _client_send_ping_sync(client->ssl, nonce, sent_at_ms);
 
     pthread_mutex_unlock(&client->write_lock);
 
@@ -1056,8 +1056,8 @@ static void *_client_pinger(void *arg) {
     continue;
 
   fail: {
-    _FH_CHECK(_client_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
-                                        "Failed to send ping"));
+    _FH_CHECK(_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
+                                 "Failed to send ping"));
 
     atomic_store(&client->connected, false);
     break;
@@ -1068,7 +1068,7 @@ static void *_client_pinger(void *arg) {
 }
 
 static void
-_client_client_clear_pending_device_link_request(faith_client_t *client) {
+_client_clear_pending_device_link_request(faith_client_t *client) {
   if (!client)
     return;
 
@@ -1076,8 +1076,8 @@ _client_client_clear_pending_device_link_request(faith_client_t *client) {
   client->pending_device_link_req = NULL;
 }
 
-static void _client_client_handle_pong(faith_client_t *client,
-                                       faith_frame_t  *frame) {
+static void _client_handle_pong(faith_client_t *client,
+                                faith_frame_t  *frame) {
 
   faith_msg_pong_t pong = {0};
 
@@ -1101,20 +1101,20 @@ static void _client_client_handle_pong(faith_client_t *client,
       nob_log(INFO, "[client - _client_pinger]: Heartbeat successful.");
 
     uint64_t now = faith_now_ms();
-    _FH_CHECK(_client_client_push_event(client, FAITH_EVENT_PONG,
-                                        now - ping_sent_at_ms,
-                                        pong.server_sent_at_ms, NULL));
+    _FH_CHECK(_client_push_event(client, FAITH_EVENT_PONG,
+                                 now - ping_sent_at_ms,
+                                 pong.server_sent_at_ms, NULL));
   } else {
-    _FH_CHECK(_client_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
-                                        "Invalid pong response from server"));
+    _FH_CHECK(_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
+                                 "Invalid pong response from server"));
 
     atomic_store(&client->connected, false);
   }
 }
 
 static faith_status_code_t
-_client_client_handle_disconnect(faith_client_t         *client,
-                                 const faith_envelope_t *envl) {
+_client_handle_disconnect(faith_client_t         *client,
+                          const faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1125,19 +1125,16 @@ _client_client_handle_disconnect(faith_client_t         *client,
 
   pthread_mutex_lock(&client->reconnect_lock);
 
-  client->reconnect_policy = disconnect.reconnect_policy;
-  client->disconnect_reason = disconnect.reason;
   client->reconnect_after_ms = disconnect.retry_after_ms;
-  client->manual_reconnect_requested = false;
   client->auto_reconnect_allowed =
       disconnect.reconnect_policy != FAITH_CLIENT_RECONNECT_FORBIDDEN;
 
   pthread_mutex_unlock(&client->reconnect_lock);
 
   _FH_CHECK_RETURN(
-      _client_client_push_event(client, FAITH_EVENT_SERVER_DISCONNECT,
-                                (uint64_t)disconnect.reconnect_policy,
-                                (uint64_t)disconnect.reason, disconnect.msg));
+      _client_push_event(client, FAITH_EVENT_SERVER_DISCONNECT,
+                         (uint64_t)disconnect.reconnect_policy,
+                         (uint64_t)disconnect.reason, disconnect.msg));
 
   atomic_store(&client->connected, false);
 
@@ -1157,8 +1154,8 @@ _client_client_handle_disconnect(faith_client_t         *client,
   return FAITH_OK;
 }
 
-static faith_status_code_t _client_client_send_ack_until(faith_client_t *client,
-                                                         uint64_t seq_num) {
+static faith_status_code_t _client_send_ack_until(faith_client_t *client,
+                                                  uint64_t seq_num) {
 
   if (!client || seq_num == UINT64_MAX)
     return FAITH_ERR_INVALID;
@@ -1177,12 +1174,12 @@ static faith_status_code_t _client_client_send_ack_until(faith_client_t *client,
   envl.body = body;
   envl.body_size = body_size;
 
-  _FH_CHECK_RETURN(_client_client_send_envelope_locked(client, &envl));
+  _FH_CHECK_RETURN(_client_send_envelope_locked(client, &envl));
 
   return FAITH_OK;
 }
 
-static faith_status_code_t _client_client_handle_event_conversation_created(
+static faith_status_code_t _client_handle_event_conversation_created(
     faith_client_t *client, const faith_envl_stc_event_t *event) {
   if (!client || !event)
     return FAITH_ERR_INVALID;
@@ -1201,14 +1198,14 @@ static faith_status_code_t _client_client_handle_event_conversation_created(
                             event->type, event->data, event->data_size));
   }
 
-  return _client_client_push_event_ex(
+  return _client_push_event_ex(
       client, FAITH_EVENT_CONVERSATION_READY, event->seq_num, 0,
       conv_created.conversation_id.bytes, NULL, buf, NULL, 0);
 }
 
 static faith_status_code_t
-_client_client_dispatch_event(faith_client_t               *client,
-                              const faith_envl_stc_event_t *event) {
+_client_dispatch_event(faith_client_t               *client,
+                       const faith_envl_stc_event_t *event) {
   if (!client || !event)
     return FAITH_ERR_INVALID;
 
@@ -1228,6 +1225,21 @@ _client_client_dispatch_event(faith_client_t               *client,
     _FH_CHECK_RETURN(faith_group_event_decode(event->data, event->data_size,
                                               &packet, &sent_at_ms));
 
+    if (packet.kind == FAITH_GROUP_MESSAGE) {
+      faith_conversation_id_t conversation;
+      memcpy(conversation.bytes, packet.conversation_id,
+             sizeof(conversation.bytes));
+      if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
+        if (client->store_event)
+          _FH_CHECK_RETURN(client->store_event(
+              client->store_event_context, &client->ident.auth_id,
+              &client->ident.device_id, event->seq_num,
+              FAITH_CLIENT_SKIPPED_EVENT, NULL, 0));
+
+        break;
+      }
+    }
+
     _FH_CHECK_RETURN(_faith_mls_sessions_group_event(client->mls_sessions,
                                                      client, &packet, false));
 
@@ -1243,7 +1255,7 @@ _client_client_dispatch_event(faith_client_t               *client,
     if (!copy)
       return FAITH_ERR_NOMEM;
     memcpy(copy, event->data, event->data_size);
-    faith_status_code_t rc = _client_client_push_event_ex(
+    faith_status_code_t rc = _client_push_event_ex(
         client, FAITH_EVENT_GROUP_RECEIVED, event->seq_num, packet.kind,
         packet.conversation_id, NULL, "plaintext-v1", copy, event->data_size);
 
@@ -1275,18 +1287,23 @@ _client_client_dispatch_event(faith_client_t               *client,
             (flags & ~(FAITH_CONVERSATION_REQUEST_FORCE |
                        FAITH_CONVERSATION_REQUEST_MLS)) ||
             (flags & FAITH_CONVERSATION_REQUEST_FORCE
-                 ? !size || !faith_username_valid(name, size)
+                 ? (size || !(flags & FAITH_CONVERSATION_REQUEST_MLS)) &&
+                       (!size || !faith_username_valid(name, size))
                  : size != 0))
           return FAITH_ERR_BAD_ENVELOPE;
 
-        memcpy(inviter, name, size);
+        if (!(flags & FAITH_CONVERSATION_REQUEST_MLS))
+          memcpy(inviter, name, size);
       }
 
       if (flags & FAITH_CONVERSATION_REQUEST_MLS) {
         faith_conversation_id_t conversation;
+        faith_auth_id_t         requester;
         memcpy(conversation.bytes, event->data, sizeof(conversation.bytes));
-        _FH_CHECK_RETURN(
-            _faith_mls_sessions_enable(client->mls_sessions, &conversation));
+        memcpy(requester.bytes, event->data + sizeof(conversation.bytes),
+               sizeof(requester.bytes));
+        _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+            client->mls_sessions, &conversation, &requester, false));
       }
 
     } else if (event->data_size != FAITH_CONVERSATION_RESPONSE_SIZE ||
@@ -1295,13 +1312,16 @@ _client_client_dispatch_event(faith_client_t               *client,
     }
 
     if (client->store_event) {
-      _FH_CHECK_RETURN(client->store_event(
-          client->store_event_context, &client->ident.auth_id,
-          &client->ident.device_id, event->seq_num, event->type, event->data,
-          event->data_size));
+      const size_t size = flags & FAITH_CONVERSATION_REQUEST_MLS
+                              ? FAITH_CONVERSATION_POLICY_REQUEST_SIZE
+                              : event->data_size;
+      _FH_CHECK_RETURN(
+          client->store_event(client->store_event_context,
+                              &client->ident.auth_id, &client->ident.device_id,
+                              event->seq_num, event->type, event->data, size));
     }
 
-    _FH_CHECK_RETURN(_client_client_push_event_ex(
+    _FH_CHECK_RETURN(_client_push_event_ex(
         client,
         request ? FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED
                 : FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED,
@@ -1317,6 +1337,18 @@ _client_client_dispatch_event(faith_client_t               *client,
 
     if (event->data_size <= offset)
       return FAITH_ERR_BAD_ENVELOPE;
+
+    faith_conversation_id_t conversation;
+    memcpy(conversation.bytes, event->data, sizeof(conversation.bytes));
+    if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
+      if (client->store_event)
+        _FH_CHECK_RETURN(client->store_event(
+            client->store_event_context, &client->ident.auth_id,
+            &client->ident.device_id, event->seq_num,
+            FAITH_CLIENT_SKIPPED_EVENT, NULL, 0));
+
+      break;
+    }
 
     while (offset < event->data_size) {
       if (event->data_size - offset < FAITH_CONVERSATION_USERNAME_ENTRY_FIXED)
@@ -1345,7 +1377,7 @@ _client_client_dispatch_event(faith_client_t               *client,
       return FAITH_ERR_NOMEM;
 
     memcpy(copy, event->data, event->data_size);
-    faith_status_code_t rc = _client_client_push_event_ex(
+    faith_status_code_t rc = _client_push_event_ex(
         client, FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, event->seq_num, 0,
         event->data, NULL, NULL, copy, event->data_size);
 
@@ -1354,6 +1386,34 @@ _client_client_dispatch_event(faith_client_t               *client,
 
       return rc;
     }
+
+    break;
+  }
+
+  case FAITH_EVENT_MLS_EPOCH_READY: {
+    if (event->data_size != FAITH_MLS_EPOCH_READY_SIZE)
+      return FAITH_ERR_BAD_ENVELOPE;
+
+    faith_conversation_id_t conversation;
+    memcpy(conversation.bytes, event->data, sizeof(conversation.bytes));
+    const uint64_t epoch =
+        faith_read_u64_be(event->data + sizeof(conversation.bytes));
+    if (epoch > INT64_MAX)
+      return FAITH_ERR_BAD_ENVELOPE;
+
+    bool ready = false;
+    _FH_CHECK_RETURN(_faith_mls_sessions_epoch_ready(
+        client->mls_sessions, client, &conversation, epoch, &ready));
+    if (client->store_event)
+      _FH_CHECK_RETURN(client->store_event(
+          client->store_event_context, &client->ident.auth_id,
+          &client->ident.device_id, event->seq_num, event->type, event->data,
+          event->data_size));
+
+    if (ready)
+      _FH_CHECK_RETURN(_client_push_event_ex(
+          client, FAITH_EVENT_CONVERSATION_WRITABLE, event->seq_num, 0,
+          conversation.bytes, NULL, NULL, NULL, 0));
 
     break;
   }
@@ -1368,8 +1428,21 @@ _client_client_dispatch_event(faith_client_t               *client,
     _FH_CHECK_RETURN(faith_mls_message_wrapper_decode(
         event->data, event->data_size, &wrapper));
 
-    _FH_CHECK_RETURN(_faith_mls_sessions_message_event(
-        client->mls_sessions, client, event->type, &wrapper));
+    if (event->type == FAITH_EVENT_MLS_APPLICATION) {
+      if (client->mls_ciphertext)
+        client->mls_ciphertext(client->mls_ciphertext_context, false,
+                               &wrapper.conversation_id, wrapper.message,
+                               wrapper.message_size);
+
+      bool handled;
+      _FH_CHECK_RETURN(_faith_mls_sessions_application_event(
+          client->mls_sessions, client, event->seq_num, &wrapper, &handled));
+      if (handled)
+        break;
+    } else {
+      _FH_CHECK_RETURN(_faith_mls_sessions_message_event(
+          client->mls_sessions, client, event->type, &wrapper));
+    }
 
     if (client->store_event) {
       _FH_CHECK_RETURN(client->store_event(
@@ -1384,7 +1457,7 @@ _client_client_dispatch_event(faith_client_t               *client,
       return FAITH_ERR_NOMEM;
 
     memcpy(copy, wrapper.message, wrapper.message_size);
-    faith_status_code_t rc = _client_client_push_event_ex(
+    faith_status_code_t rc = _client_push_event_ex(
         client, FAITH_EVENT_MLS_RECEIVED, event->seq_num, event->type,
         wrapper.conversation_id.bytes, NULL, NULL, copy, wrapper.message_size);
 
@@ -1399,7 +1472,7 @@ _client_client_dispatch_event(faith_client_t               *client,
 
   case FAITH_EVENT_CONVERSATION_CREATED:
     _FH_CHECK_RETURN(
-        _client_client_handle_event_conversation_created(client, event));
+        _client_handle_event_conversation_created(client, event));
     break;
 
   default:
@@ -1419,8 +1492,8 @@ _client_client_dispatch_event(faith_client_t               *client,
 }
 
 static faith_status_code_t
-_client_client_buffer_event(faith_client_t               *client,
-                            const faith_envl_stc_event_t *event) {
+_client_buffer_event(faith_client_t               *client,
+                     const faith_envl_stc_event_t *event) {
   if (!client || !event)
     return FAITH_ERR_INVALID;
 
@@ -1459,7 +1532,7 @@ _client_client_buffer_event(faith_client_t               *client,
 }
 
 static faith_status_code_t
-_client_client_drain_reorder_buffer(faith_client_t *client) {
+_client_drain_reorder_buffer(faith_client_t *client) {
   for (;;) {
     if (client->ev_last_dispatched_seq == UINT64_MAX)
       return FAITH_ERR_OVERFLOW;
@@ -1479,7 +1552,7 @@ _client_client_drain_reorder_buffer(faith_client_t *client) {
         slot->event.seq_num);
 
     /* advances <ev_last_dispatched_seq> of the client */
-    _FH_CHECK_RETURN(_client_client_dispatch_event(client, &slot->event));
+    _FH_CHECK_RETURN(_client_dispatch_event(client, &slot->event));
 
     free(slot->event.data);
     memset(slot, 0, sizeof(*slot));
@@ -1487,9 +1560,9 @@ _client_client_drain_reorder_buffer(faith_client_t *client) {
 }
 
 static faith_status_code_t
-_client_client_process_event(faith_client_t               *client,
-                             const faith_envl_stc_event_t *event,
-                             bool *o_saw_duplicate, bool *o_made_progress) {
+_client_process_event(faith_client_t               *client,
+                      const faith_envl_stc_event_t *event,
+                      bool *o_saw_duplicate, bool *o_made_progress) {
   if (!client || !event || !o_saw_duplicate || !o_made_progress)
     return FAITH_ERR_INVALID;
 
@@ -1519,8 +1592,8 @@ _client_client_process_event(faith_client_t               *client,
                               : client->ev_last_dispatched_seq + 1;
 
   if (event->seq_num == expected_seq) {
-    _FH_CHECK_RETURN(_client_client_dispatch_event(client, event));
-    _FH_CHECK_RETURN(_client_client_drain_reorder_buffer(client));
+    _FH_CHECK_RETURN(_client_dispatch_event(client, event));
+    _FH_CHECK_RETURN(_client_drain_reorder_buffer(client));
 
     *o_made_progress = true;
 
@@ -1531,14 +1604,14 @@ _client_client_process_event(faith_client_t               *client,
     return FAITH_ERR_BAD_ENVELOPE;
 
   /* event->seq_num > expected_seq */
-  _FH_CHECK_RETURN(_client_client_buffer_event(client, event));
+  _FH_CHECK_RETURN(_client_buffer_event(client, event));
 
   return FAITH_OK;
 }
 
 static faith_status_code_t
-_client_client_handle_event(faith_client_t         *client,
-                            const faith_envelope_t *envl) {
+_client_handle_event(faith_client_t         *client,
+                     const faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1549,12 +1622,12 @@ _client_client_handle_event(faith_client_t         *client,
 
   bool saw_duplicate = false;
   bool made_progress = false;
-  _FH_CHECK_DEFER(_client_client_process_event(client, &event, &saw_duplicate,
-                                               &made_progress));
+  _FH_CHECK_DEFER(_client_process_event(client, &event, &saw_duplicate,
+                                        &made_progress));
 
   if (client->store_event && (saw_duplicate || made_progress)) {
     _FH_CHECK_DEFER(
-        _client_client_send_ack_until(client, client->ev_last_dispatched_seq));
+        _client_send_ack_until(client, client->ev_last_dispatched_seq));
   }
 
 defer:
@@ -1564,8 +1637,8 @@ defer:
 }
 
 static faith_status_code_t
-_client_client_handle_event_batch(faith_client_t         *client,
-                                  const faith_envelope_t *envl) {
+_client_handle_event_batch(faith_client_t         *client,
+                           const faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1579,14 +1652,14 @@ _client_client_handle_event_batch(faith_client_t         *client,
 
   for (uint16_t i = 0; i < batch.n_events; i++) {
     faith_envl_stc_event_t *event = &batch.events[i];
-    _FH_CHECK_DEFER(_client_client_process_event(client, event, &saw_duplicate,
-                                                 &made_progress));
+    _FH_CHECK_DEFER(_client_process_event(client, event, &saw_duplicate,
+                                          &made_progress));
   }
 
   if (client->store_event && (made_progress || saw_duplicate) &&
       client->ev_last_dispatched_seq != UINT64_MAX) {
     _FH_CHECK_DEFER(
-        _client_client_send_ack_until(client, client->ev_last_dispatched_seq));
+        _client_send_ack_until(client, client->ev_last_dispatched_seq));
   }
 
 defer:
@@ -1600,8 +1673,8 @@ defer:
 }
 
 static faith_status_code_t
-_client_client_handle_command_result(faith_client_t         *client,
-                                     const faith_envelope_t *envl) {
+_client_handle_command_result(faith_client_t         *client,
+                              const faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1648,7 +1721,7 @@ _client_client_handle_command_result(faith_client_t         *client,
     rc = _faith_mls_offer_invite_keypackage(client, &cmd.conversation);
 
     if (rc != FAITH_OK)
-      return _client_client_push_event_ex(
+      return _client_push_event_ex(
           client, FAITH_EVENT_COMMAND_FAILED, FAITH_COMMAND_MLS_KEYPACKAGE, rc,
           cmd.conversation.bytes, NULL, faith_status_code_name(rc), NULL, 0);
   }
@@ -1657,7 +1730,7 @@ _client_client_handle_command_result(faith_client_t         *client,
 }
 
 static faith_status_code_t
-_client_client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl) {
+_client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1667,14 +1740,14 @@ _client_client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl) {
   _FH_CHECK_RETURN(_faith_mls_sessions_reconnect(client->mls_sessions, client));
 
   _FH_CHECK_RETURN(
-      _client_client_push_event(client, FAITH_EVENT_AUTHORIZED, 0, 0,
-                                "The client was successfully authorized."));
+      _client_push_event(client, FAITH_EVENT_AUTHORIZED, 0, 0,
+                         "The client was successfully authorized."));
 
   return FAITH_OK;
 }
 
 static faith_status_code_t
-_client_client_handle_msg_send(faith_client_t *client, faith_envelope_t *envl) {
+_client_handle_msg_send(faith_client_t *client, faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
   /*if (envl->body_size > FAITH_MAX_MSG_SIZE) {
@@ -1694,15 +1767,15 @@ _client_client_handle_msg_send(faith_client_t *client, faith_envelope_t *envl) {
   msg[envl->body_size] = '\0';
 
   _FH_CHECK_RETURN(
-      _client_client_push_event_ex(client, FAITH_EVENT_MESSAGE_RECEIVED, 0, 0,
-                                   0, NULL, NULL, msg, envl->body_size));
+      _client_push_event_ex(client, FAITH_EVENT_MESSAGE_RECEIVED, 0, 0,
+                            0, NULL, NULL, msg, envl->body_size));
 
   return FAITH_OK;
 }
 
 static faith_status_code_t
-_client_client_handle_device_link_request(faith_client_t   *client,
-                                          faith_envelope_t *envl) {
+_client_handle_device_link_request(faith_client_t   *client,
+                                   faith_envelope_t *envl) {
   if (client->pending_device_link_req != NULL) {
     if (g_log_enable_tracing) {
       nob_log(WARNING,
@@ -1741,24 +1814,24 @@ _client_client_handle_device_link_request(faith_client_t   *client,
            "A new device requested to log in (device_id=%s). Accept?",
            device_id_hex);
 
-  _FH_CHECK_RETURN(_client_client_push_event(
+  _FH_CHECK_RETURN(_client_push_event(
       client, FAITH_EVENT_DEVICE_LINK_REQUEST, 0, 0, msg));
 
   return FAITH_OK;
 }
 
 static faith_status_code_t
-_client_client_handle_device_auth_response_ack(faith_client_t   *client,
-                                               faith_envelope_t *envl) {
+_client_handle_device_auth_response_ack(faith_client_t   *client,
+                                        faith_envelope_t *envl) {
   if (envl->body_size != 0)
     return FAITH_ERR_BAD_ENVELOPE;
 
   if (!client->pending_device_link_req)
     return FAITH_OK;
 
-  _client_client_clear_pending_device_link_request(client);
+  _client_clear_pending_device_link_request(client);
 
-  _FH_CHECK_RETURN(_client_client_push_event(
+  _FH_CHECK_RETURN(_client_push_event(
       client, FAITH_EVENT_DEVICE_AUTH_RESPONSE_ACK, 0, 0,
       "The device-link response was successfully acknowledged."));
 
@@ -1766,8 +1839,8 @@ _client_client_handle_device_auth_response_ack(faith_client_t   *client,
 }
 
 static faith_status_code_t
-_client_client_handle_device_auth_response_failed(faith_client_t   *client,
-                                                  faith_envelope_t *envl) {
+_client_handle_device_auth_response_failed(faith_client_t   *client,
+                                           faith_envelope_t *envl) {
   if (!client || !envl)
     return FAITH_ERR_INVALID;
 
@@ -1777,7 +1850,7 @@ _client_client_handle_device_auth_response_failed(faith_client_t   *client,
   if (envl->body || envl->body_size != 0)
     return FAITH_ERR_BAD_ENVELOPE;
 
-  _FH_CHECK_RETURN(_client_client_push_event(
+  _FH_CHECK_RETURN(_client_push_event(
       client, FAITH_EVENT_DEVICE_AUTH_RESPONSE_FAILED, 0, 0,
       "The device-link response was not accepted by the server."));
 
@@ -1785,17 +1858,17 @@ _client_client_handle_device_auth_response_failed(faith_client_t   *client,
 }
 
 static faith_status_code_t
-_client_client_handle_device_link_cancelled(faith_client_t   *client,
-                                            faith_envelope_t *envl) {
+_client_handle_device_link_cancelled(faith_client_t   *client,
+                                     faith_envelope_t *envl) {
   if (envl->body || envl->body_size != 0)
     return FAITH_ERR_BAD_ENVELOPE;
 
   if (!client->pending_device_link_req)
     return FAITH_OK;
 
-  _client_client_clear_pending_device_link_request(client);
+  _client_clear_pending_device_link_request(client);
 
-  _FH_CHECK_RETURN(_client_client_push_event(
+  _FH_CHECK_RETURN(_client_push_event(
       client, FAITH_EVENT_DEVICE_LINK_CANCELLED, 0, 0,
       "The pending device-link request was cancelled because the requesting "
       "device disconnected."));
@@ -1804,7 +1877,7 @@ _client_client_handle_device_link_cancelled(faith_client_t   *client,
 }
 
 static faith_status_code_t
-_client_client_handle_envelope(faith_client_t *client, faith_frame_t *frame) {
+_client_handle_envelope(faith_client_t *client, faith_frame_t *frame) {
   faith_envelope_t    envl = {0};
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(
@@ -1830,44 +1903,44 @@ _client_client_handle_envelope(faith_client_t *client, faith_frame_t *frame) {
 
   switch (envl.type) {
   case FAITH_ENVELOPE_HELLO_OK:
-    _FH_CHECK_DEFER(_client_client_handle_hello_ok(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_hello_ok(client, &envl));
     break;
 
   case FAITH_ENVELOPE_MSG_SEND:
-    _FH_CHECK_DEFER(_client_client_handle_msg_send(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_msg_send(client, &envl));
     break;
 
   case FAITH_ENVELOPE_DEVICE_LINK_REQUEST:
-    _FH_CHECK_DEFER(_client_client_handle_device_link_request(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_device_link_request(client, &envl));
     break;
 
   case FAITH_ENVELOPE_DEVICE_AUTH_RESPONSE_ACK:
     _FH_CHECK_DEFER(
-        _client_client_handle_device_auth_response_ack(client, &envl));
+        _client_handle_device_auth_response_ack(client, &envl));
     break;
 
   case FAITH_ENVELOPE_DEVICE_AUTH_RESPONSE_FAILED:
     _FH_CHECK_DEFER(
-        _client_client_handle_device_auth_response_failed(client, &envl));
+        _client_handle_device_auth_response_failed(client, &envl));
     break;
 
   case FAITH_ENVELOPE_DEVICE_LINK_CANCELLED:
-    _FH_CHECK_DEFER(_client_client_handle_device_link_cancelled(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_device_link_cancelled(client, &envl));
     break;
 
   case FAITH_ENVELOPE_CLIENT_DISCONNECT:
-    _FH_CHECK_DEFER(_client_client_handle_disconnect(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_disconnect(client, &envl));
     break;
 
   case FAITH_ENVELOPE_COMMAND_RESULT:
-    _FH_CHECK_DEFER(_client_client_handle_command_result(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_command_result(client, &envl));
     break;
 
   case FAITH_ENVELOPE_EVENT:
     if (!atomic_load(&client->event_stream_ready))
       _FH_RETURN_DEFER(FAITH_ERR_BAD_ENVELOPE);
 
-    _FH_CHECK_DEFER(_client_client_handle_event(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_event(client, &envl));
     break;
 
   case FAITH_ENVELOPE_EVENT_RESUME: {
@@ -1900,7 +1973,7 @@ _client_client_handle_envelope(faith_client_t *client, faith_frame_t *frame) {
     if (!atomic_load(&client->event_stream_ready))
       _FH_RETURN_DEFER(FAITH_ERR_BAD_ENVELOPE);
 
-    _FH_CHECK_DEFER(_client_client_handle_event_batch(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_event_batch(client, &envl));
     break;
 
   default:
@@ -1916,7 +1989,7 @@ defer:
 static void *_client_reader(void *arg) {
   faith_client_t *client = arg;
 
-  while (atomic_load(&client->connected) && _client_client_is_running(client)) {
+  while (atomic_load(&client->connected) && _client_is_running(client)) {
     if (g_log_enable_tracing)
       nob_log(INFO, "[client - _client_reader]: Waiting on server frame ...");
 
@@ -1928,12 +2001,12 @@ static void *_client_reader(void *arg) {
 
     switch (frame.msg_type) {
     case FAITH_MSG_PONG: {
-      _client_client_handle_pong(client, &frame);
+      _client_handle_pong(client, &frame);
       break;
     }
 
     case FAITH_MSG_ENVL: {
-      faith_status_code_t rc = _client_client_handle_envelope(client, &frame);
+      faith_status_code_t rc = _client_handle_envelope(client, &frame);
 
       if (rc != FAITH_OK) {
         faith_free_frame(&frame);
@@ -1959,7 +2032,7 @@ static void *_client_reader(void *arg) {
   return NULL;
 }
 
-static void _client_client_run_connected(faith_client_t *client) {
+static void _client_run_connected(faith_client_t *client) {
   if (!client || !client->ssl)
     return;
 
@@ -1985,7 +2058,7 @@ static void _client_client_run_connected(faith_client_t *client) {
 }
 
 static faith_status_code_t
-_client_client_send_envelope(SSL *ssl, const faith_envelope_t *envl) {
+_client_send_envelope(SSL *ssl, const faith_envelope_t *envl) {
   if (!ssl || !envl)
     return FAITH_ERR_INVALID;
 
@@ -2019,8 +2092,8 @@ _client_client_send_envelope(SSL *ssl, const faith_envelope_t *envl) {
 }
 
 static faith_status_code_t
-_client_client_send_envelope_locked(faith_client_t         *client,
-                                    const faith_envelope_t *envl) {
+_client_send_envelope_locked(faith_client_t         *client,
+                             const faith_envelope_t *envl) {
   if (!client || !envl) {
     return FAITH_ERR_INVALID;
   }
@@ -2033,7 +2106,7 @@ _client_client_send_envelope_locked(faith_client_t         *client,
     return FAITH_ERR_NOT_CONNECTED;
   }
 
-  _FH_CHECK(_client_client_send_envelope(client->ssl, envl));
+  _FH_CHECK(_client_send_envelope(client->ssl, envl));
   faith_status_code_t rc = _fh_rc;
 
   if (rc != FAITH_OK) {
@@ -2049,7 +2122,7 @@ _client_client_send_envelope_locked(faith_client_t         *client,
 }
 
 static faith_status_code_t
-_client_faith_client_send_hello(faith_client_t *client) {
+_client_send_hello(faith_client_t *client) {
   if (!client)
     return FAITH_ERR_INVALID;
 
@@ -2090,14 +2163,14 @@ _client_faith_client_send_hello(faith_client_t *client) {
   envl.body = body;
   envl.body_size = body_size;
 
-  _FH_CHECK(_client_client_send_envelope_locked(client, &envl));
+  _FH_CHECK(_client_send_envelope_locked(client, &envl));
 
   return _fh_rc;
 }
 
 static faith_status_code_t
-_client_client_handle_challenge(faith_client_t   *client,
-                                faith_envelope_t *challenge_envl) {
+_client_handle_challenge(faith_client_t   *client,
+                         faith_envelope_t *challenge_envl) {
   if (!client || !challenge_envl)
     return FAITH_ERR_INVALID;
 
@@ -2206,13 +2279,13 @@ _client_client_handle_challenge(faith_client_t   *client,
   envl.body = signature;
   envl.body_size = sizeof(signature);
 
-  _FH_CHECK(_client_client_send_envelope_locked(client, &envl));
+  _FH_CHECK(_client_send_envelope_locked(client, &envl));
 
   return _fh_rc;
 }
 
-static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
-                                                         int *authorized) {
+static faith_status_code_t _client_make_handshake(faith_client_t *client,
+                                                  int *authorized) {
   if (!authorized)
     return FAITH_ERR_INVALID;
 
@@ -2227,10 +2300,10 @@ static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
   faith_status_code_t _fh_result = FAITH_OK;
 
   /* 1. Send HELLO envelope to the server */
-  _FH_CHECK_RETURN(_client_faith_client_send_hello(client));
+  _FH_CHECK_RETURN(_client_send_hello(client));
 
   /* If successful, push CONNECTED event */
-  _FH_CHECK_RETURN(_client_client_push_event(
+  _FH_CHECK_RETURN(_client_push_event(
       client, FAITH_EVENT_CONNECTED, 0, 0,
       "The client successfully connected to the server."));
 
@@ -2270,7 +2343,7 @@ static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
 
   /* 3. Handle the CHALLENGE envelope sent by the server. This verifies the type
    * of the envelope (ensures CHALLENGE). */
-  _FH_CHECK_DEFER(_client_client_handle_challenge(client, &envl));
+  _FH_CHECK_DEFER(_client_handle_challenge(client, &envl));
 
   faith_free_frame(&frame);
 
@@ -2292,8 +2365,8 @@ static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
               "successfully.");
 
     _FH_CHECK_RETURN(
-        _client_client_push_event(client, FAITH_EVENT_AUTHORIZED, 0, 0,
-                                  "The client was successfully authorized."));
+        _client_push_event(client, FAITH_EVENT_AUTHORIZED, 0, 0,
+                           "The client was successfully authorized."));
 
     *authorized = 1;
     _FH_RETURN_DEFER(FAITH_OK);
@@ -2307,7 +2380,7 @@ static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
           "Device authorization pending. Waiting for an already authorization "
           "device to respond to the request.");
 
-    _FH_CHECK_RETURN(_client_client_push_event(
+    _FH_CHECK_RETURN(_client_push_event(
         client, FAITH_EVENT_DEVICE_AUTH_PENDING, 0, 0,
         "Client is waiting for device-link response by authorized device."));
 
@@ -2315,7 +2388,7 @@ static faith_status_code_t _client_client_make_handshake(faith_client_t *client,
   }
 
   case FAITH_ENVELOPE_CLIENT_DISCONNECT: {
-    _FH_CHECK_DEFER(_client_client_handle_disconnect(client, &envl));
+    _FH_CHECK_DEFER(_client_handle_disconnect(client, &envl));
     _FH_RETURN_DEFER(FAITH_OK);
   }
 
@@ -2336,46 +2409,32 @@ defer:
   return _fh_result;
 }
 
-static client_reconnect_action_t
-_client_client_wait_for_reconnect_permission(faith_client_t *client) {
+static bool _client_wait_for_reconnect_permission(faith_client_t *client) {
   pthread_mutex_lock(&client->reconnect_lock);
 
-  while (_client_client_is_running(client) && !client->auto_reconnect_allowed &&
-         !client->manual_reconnect_requested) {
+  while (_client_is_running(client) && !client->auto_reconnect_allowed) {
     pthread_cond_wait(&client->reconnect_cond, &client->reconnect_lock);
   }
 
-  client_reconnect_action_t action = CLIENT_RECONNECT_STOP;
-
-  if (_client_client_is_running(client)) {
-    if (client->manual_reconnect_requested)
-      action = CLIENT_RECONNECT_MANUAL;
-    else if (client->auto_reconnect_allowed)
-      action = CLIENT_RECONNECT_AUTOMATIC;
-  }
-
-  /*A manual request permits one connection attempt. It does not permanently
-   * override the server's automatic-reconnect policy. */
-  client->manual_reconnect_requested = false;
-
+  bool reconnect = client->auto_reconnect_allowed && _client_is_running(client);
   pthread_mutex_unlock(&client->reconnect_lock);
 
-  return action;
+  return reconnect;
 }
 
-static void *_client_faith_client_thread_routine(void *arg) {
+static void *_client_thread_routine(void *arg) {
   faith_client_t *client = arg;
   uint32_t        backoff_ms = 250;
 
-  while (_client_client_is_running(client)) {
+  while (_client_is_running(client)) {
     {
-      _FH_CHECK(_client_client_push_event(client, FAITH_EVENT_CONNECTING, 0, 0,
-                                          NULL));
+      _FH_CHECK(_client_push_event(client, FAITH_EVENT_CONNECTING, 0, 0,
+                                   NULL));
     }
 
     /* Init SSL for client connection (SSL* and SSL_CTX*) */
     {
-      _FH_CHECK(_client_client_init_ssl(client));
+      _FH_CHECK(_client_init_ssl(client));
 
       if (_fh_rc != FAITH_OK) {
         ERR_print_errors_fp(stderr);
@@ -2390,7 +2449,7 @@ static void *_client_faith_client_thread_routine(void *arg) {
     /* Make protocol handshake with server */
     {
       int authorized = 0;
-      _FH_CHECK(_client_client_make_handshake(client, &authorized));
+      _FH_CHECK(_client_make_handshake(client, &authorized));
 
       if (_fh_rc != FAITH_OK || !atomic_load(&client->connected)) {
         goto disconnect;
@@ -2403,35 +2462,27 @@ static void *_client_faith_client_thread_routine(void *arg) {
     }
 
     /* Main client loop, starts reader_thread and pinger_thread */
-    _client_client_run_connected(client);
+    _client_run_connected(client);
 
     atomic_store(&client->connected, false);
 
-    _FH_CHECK(_client_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
-                                        "Connection closed."));
+    _FH_CHECK(_client_push_event(client, FAITH_EVENT_DISCONNECTED, 0, 0,
+                                 "Connection closed."));
 
   disconnect:
-    _client_client_cleanup_connection(client);
+    _client_cleanup_connection(client);
 
-    client_reconnect_action_t action =
-        _client_client_wait_for_reconnect_permission(client);
-
-    if (action == CLIENT_RECONNECT_STOP)
+    if (!_client_wait_for_reconnect_permission(client))
       break;
 
-    if (action == CLIENT_RECONNECT_AUTOMATIC) {
-      // When <reconnect_after_ms> is 0, it means the server does not
-      // care when we reconnect. This client uses a backoff timer to
-      // reconnect in that case.
-      if (client->reconnect_after_ms == 0) {
-        _client_sleep_ms(backoff_ms);
-        backoff_ms = _client_client_next_backoff_ms(backoff_ms);
-      } else {
-        backoff_ms = client->reconnect_after_ms;
-      }
+    // When <reconnect_after_ms> is 0, it means the server does not
+    // care when we reconnect. This client uses a backoff timer to
+    // reconnect in that case.
+    if (client->reconnect_after_ms == 0) {
+      _client_sleep_ms(backoff_ms);
+      backoff_ms = _client_next_backoff_ms(backoff_ms);
     } else {
-      backoff_ms =
-          client->reconnect_after_ms == 0 ? 250 : client->reconnect_after_ms;
+      backoff_ms = client->reconnect_after_ms;
     }
 
     continue;
@@ -2527,8 +2578,8 @@ static int _client_read_identity(const char             *path,
 }
 
 static faith_status_code_t
-_client_client_new_identity(client_side_identity_t *o_ident,
-                            const char             *identity_path) {
+_client_new_identity(client_side_identity_t *o_ident,
+                     const char             *identity_path) {
   if (!o_ident)
     return FAITH_ERR_INVALID;
 
@@ -2593,68 +2644,6 @@ _client_client_new_identity(client_side_identity_t *o_ident,
   return FAITH_OK;
 }
 
-static faith_status_code_t _client_client_gen_device_auth_respone_signature(
-    faith_client_t *client, const faith_envl_stc_device_link_req_t *req,
-    uint8_t o_signature[FAITH_ED25519_SIGNATURE_SIZE], size_t *o_signature_size,
-    faith_device_link_response_type_t type) {
-  if (!client || !req || !o_signature || !o_signature_size)
-    return FAITH_ERR_INVALID;
-
-  /* Construct message buffer for signature generation
-   *    Message Buffer {
-   *      auth_id,
-   *      device_id_new,
-   *      public_key_new_device,
-   *      code,
-   *      expires_at_ms,
-   *      device_id_approving (device ID of the approving device),
-   *      type (response decision)
-   *    } */
-
-  faith_signature_device_link_response_t sign_msg = {0};
-  sign_msg.auth_id = req->auth_id;
-  sign_msg.device_id_new = req->device_id_new;
-
-  memcpy(sign_msg.public_key_new_device, req->public_key_new_device,
-         FAITH_ED25519_PUBLIC_KEY_SIZE);
-
-  memcpy(sign_msg.code, req->code, sizeof(req->code));
-
-  sign_msg.expires_at_ms = req->expires_at_ms;
-  sign_msg.device_id_responding = client->ident.device_id;
-
-  sign_msg.type = type;
-
-  size_t  msg_size = 0;
-  uint8_t msg_buf[FAITH_SIGNATURE_DEVICE_LINK_RESPONSE_SIZE];
-  {
-    _FH_CHECK(faith_gen_sign_buf_device_link_response(
-        msg_buf, &msg_size, sizeof(msg_buf), &sign_msg));
-
-    if (_fh_rc != FAITH_OK) {
-      nob_log(ERROR, "Failed to generate signing message buffer for device "
-                     "auth response.");
-
-      return _fh_rc;
-    }
-  }
-
-  /* Generating the 64 byte cryptographic signature from the message buffer */
-
-  /* This returns FAITH_ERR_SSL if signature_size !=
-   * FAITH_ED25519_SIGNATURE_SIZE */
-  _FH_CHECK(faith_gen_signature(client->ident.keypair, o_signature,
-                                o_signature_size, msg_buf, sizeof(msg_buf)));
-
-  if (_fh_rc != FAITH_OK) {
-    nob_log(ERROR, "Failed to generate signature for DEVICE_AUTH_APPROE.");
-
-    return _fh_rc;
-  }
-
-  return FAITH_OK;
-}
-
 static faith_status_code_t
 _client_send_command_result_event(faith_client_t                        *client,
                                   const faith_envl_stc_command_result_t *res) {
@@ -2673,9 +2662,9 @@ _client_send_command_result_event(faith_client_t                        *client,
            faith_command_result_name(res->result),
            res->err != FAITH_COMMAND_ERR_NONE ? error_msg : "");
 
-  _FH_CHECK_RETURN(_client_client_push_event(client, FAITH_EVENT_COMMAND_RESULT,
-                                             (uint64_t)res->type,
-                                             (uint64_t)res->result, msg));
+  _FH_CHECK_RETURN(_client_push_event(client, FAITH_EVENT_COMMAND_RESULT,
+                                      (uint64_t)res->type,
+                                      (uint64_t)res->result, msg));
 
   return FAITH_OK;
 }
@@ -2734,6 +2723,8 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
   client->insecure_skip_verify = cfg->insecure_skip_verify;
   client->store_event = cfg->store_event;
   client->store_event_context = cfg->store_event_context;
+  client->mls_ciphertext = cfg->mls_ciphertext;
+  client->mls_ciphertext_context = cfg->mls_ciphertext_context;
   client->enable_mls = cfg->enable_mls;
 
   if (pthread_mutex_init(&client->lock, NULL) != 0)
@@ -2753,7 +2744,7 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
   if (client->event_fd < 0)
     goto fail_command_lock;
 
-  _FH_CHECK(_client_client_new_identity(&client->ident, cfg->identity_path));
+  _FH_CHECK(_client_new_identity(&client->ident, cfg->identity_path));
 
   if (_fh_rc != FAITH_OK) {
     goto fail_event_fd;
@@ -2788,6 +2779,10 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
       goto fail_event_fd;
   }
 
+  if (_faith_mls_sessions_set_username(client->mls_sessions, cfg->username) !=
+      FAITH_OK)
+    goto fail_event_fd;
+
   if (pthread_mutex_init(&client->reconnect_lock, NULL) != 0)
     goto fail_event_fd;
 
@@ -2795,9 +2790,6 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
     goto fail_reconnect_cond;
 
   client->auto_reconnect_allowed = true;
-  client->manual_reconnect_requested = false;
-  client->reconnect_policy = FAITH_CLIENT_RECONNECT_ALLOWED;
-  client->disconnect_reason = FAITH_DISCONNECT_REASON_NONE;
 
   return client;
 
@@ -2890,7 +2882,7 @@ faith_status_code_t faith_client_start(faith_client_t *client) {
 
   client->running = 1;
 
-  if (pthread_create(&client->thread, NULL, _client_faith_client_thread_routine,
+  if (pthread_create(&client->thread, NULL, _client_thread_routine,
                      client) != 0) {
 
     client->running = 0;
@@ -2925,7 +2917,7 @@ faith_status_code_t faith_client_stop(faith_client_t *client) {
   pthread_mutex_unlock(&client->lock);
 
   if (was_running) {
-    /* wake the client if the server told it to wait for a manual reconnect */
+    /* wake the client if the server told it not to reconnect */
     pthread_mutex_lock(&client->reconnect_lock);
     pthread_cond_broadcast(&client->reconnect_cond);
     pthread_mutex_unlock(&client->reconnect_lock);
@@ -2948,19 +2940,9 @@ faith_status_code_t faith_client_stop(faith_client_t *client) {
     }
   }
 
-  _client_client_cleanup_connection(client);
+  _client_cleanup_connection(client);
 
   return FAITH_OK;
-}
-
-faith_status_code_t faith_client_send_msg(faith_client_t *client,
-                                          faith_auth_id_t recipient_auth_id,
-                                          const char     *msg) {
-  (void)client;
-  (void)recipient_auth_id;
-  (void)msg;
-
-  return FAITH_ERR_INVALID;
 }
 
 int faith_client_event_fd(faith_client_t *client) {
@@ -3001,143 +2983,6 @@ faith_status_code_t faith_client_free_event(faith_event_t *ev) {
   return FAITH_OK;
 }
 
-faith_status_code_t
-faith_client_approve_pending_device_auth(faith_client_t *client) {
-  if (!client)
-    return FAITH_ERR_INVALID;
-
-  faith_envl_stc_device_link_req_t *req = client->pending_device_link_req;
-
-  if (!req) {
-    nob_log(ERROR, "[client] Cannot approve pending device authorization; No "
-                   "authorization pending.");
-
-    return FAITH_ERR_INVALID;
-  }
-
-  if (faith_now_ms() > req->expires_at_ms) {
-    return FAITH_ERR_EXPIRED;
-  }
-
-  uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE] = {0};
-  size_t  signature_size = 0;
-
-  faith_status_code_t _fh_result = FAITH_OK;
-  _FH_CHECK_DEFER(_client_client_gen_device_auth_respone_signature(
-      client, req, signature, &signature_size, FAITH_DEVICE_LINK_APPROVE));
-
-  /* Serialize faith_envl_cts_device_link_response_t */
-
-  faith_envl_cts_device_link_response_t response_body = {0};
-  response_body.device_id_new = req->device_id_new;
-  memcpy(response_body.signature_response, signature, signature_size);
-
-  faith_body_size_t body_size = 0;
-  uint8_t           body[FAITH_ENVL_CTS_DEVICE_LINK_RESPONSE_BODY_SIZE];
-
-  _FH_CHECK_DEFER(faith_encode_device_link_response_body(
-      body, &body_size, sizeof(body), &response_body));
-
-  faith_envelope_t approval_envl = {0};
-  approval_envl.type = FAITH_ENVELOPE_DEVICE_AUTH_APPROVE;
-
-  approval_envl.body = body;
-  approval_envl.body_size = body_size;
-
-  _FH_CHECK_DEFER(_client_client_send_envelope_locked(client, &approval_envl));
-
-  return FAITH_OK;
-
-defer: {
-  /* This frees the allocated pending device link request */
-  _FH_CHECK(faith_client_deny_pending_device_auth(client));
-
-  _fh_result = _fh_result == FAITH_OK ? _fh_rc : _fh_result;
-
-  return _fh_result;
-}
-}
-
-faith_status_code_t
-faith_client_deny_pending_device_auth(faith_client_t *client) {
-  if (!client)
-    return FAITH_ERR_INVALID;
-
-  faith_envl_stc_device_link_req_t *req = client->pending_device_link_req;
-
-  if (!req) {
-    nob_log(ERROR, "[client] Cannot deny pending device authorization; No "
-                   "authorization pending.");
-
-    return FAITH_ERR_INVALID;
-  }
-
-  if (faith_now_ms() > req->expires_at_ms) {
-    return FAITH_ERR_EXPIRED;
-  }
-
-  uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE] = {0};
-  size_t  signature_size = 0;
-
-  _FH_CHECK_RETURN(_client_client_gen_device_auth_respone_signature(
-      client, req, signature, &signature_size, FAITH_DEVICE_LINK_DENY));
-
-  /* Serialize faith_envl_cts_device_link_response_t */
-
-  faith_envl_cts_device_link_response_t response_body = {0};
-  response_body.device_id_new = req->device_id_new;
-  memcpy(response_body.signature_response, signature, signature_size);
-
-  faith_body_size_t body_size = 0;
-  uint8_t           body[FAITH_ENVL_CTS_DEVICE_LINK_RESPONSE_BODY_SIZE];
-
-  faith_encode_device_link_response_body(body, &body_size, sizeof(body),
-                                         &response_body);
-
-  faith_envelope_t approval_envl = {0};
-  approval_envl.type = FAITH_ENVELOPE_DEVICE_AUTH_DENY;
-
-  approval_envl.body = body;
-  approval_envl.body_size = body_size;
-
-  _FH_CHECK_RETURN(_client_client_send_envelope_locked(client, &approval_envl));
-
-  return FAITH_OK;
-}
-
-faith_status_code_t faith_client_reconnect(faith_client_t *client) {
-  if (!client)
-    return FAITH_ERR_INVALID;
-
-  if (!_client_client_is_running(client))
-    return FAITH_ERR_NOT_STARTED;
-
-  if (atomic_load(&client->connected))
-    return FAITH_ERR_ALREADY_CONNECTED;
-
-  pthread_mutex_lock(&client->reconnect_lock);
-
-  client->manual_reconnect_requested = true;
-  pthread_cond_signal(&client->reconnect_cond);
-
-  pthread_mutex_unlock(&client->reconnect_lock);
-
-  return FAITH_OK;
-}
-
-const char *faith_event_name(faith_event_type_t ev) {
-  switch (ev) {
-#define X(name, value)                                                         \
-  case name:                                                                   \
-    return #name;
-
-    FAITH_EVENT_TYPES(X)
-#undef X
-  default:
-    return "FAITH_EVENT_UNKNOWN";
-  }
-}
-
 faith_status_code_t faith_client_ack_events(faith_client_t *client,
                                             uint64_t        sequence) {
   if (!client || !atomic_load(&client->event_stream_ready) ||
@@ -3149,7 +2994,7 @@ faith_status_code_t faith_client_ack_events(faith_client_t *client,
   if (dispatched == UINT64_MAX || sequence > dispatched)
     return FAITH_ERR_INVALID;
 
-  return _client_client_send_ack_until(client, sequence);
+  return _client_send_ack_until(client, sequence);
 }
 
 faith_status_code_t faith_client_identity(faith_client_t    *client,
@@ -3163,19 +3008,12 @@ faith_status_code_t faith_client_identity(faith_client_t    *client,
   return FAITH_OK;
 }
 
-faith_status_code_t
-faith_client_request_conversation(faith_client_t                *client,
-                                  const faith_conversation_id_t *conversation,
-                                  const faith_auth_id_t         *recipient) {
-  return faith_client_request_conversation_with_policy(client, conversation,
-                                                       recipient, false);
-}
+faith_status_code_t faith_client_set_disclosure_username(faith_client_t *client,
+                                                         const char *username) {
+  if (!client)
+    return FAITH_ERR_INVALID;
 
-faith_status_code_t faith_client_request_conversation_with_policy(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *recipient, bool force_username_disclosure) {
-  return faith_client_request_conversation_with_disclosure(
-      client, conversation, recipient, force_username_disclosure, false);
+  return _faith_mls_sessions_set_username(client->mls_sessions, username);
 }
 
 faith_status_code_t faith_client_request_conversation_with_disclosure(
@@ -3209,32 +3047,16 @@ faith_status_code_t faith_client_request_conversation_with_options(
     flags |= FAITH_CONVERSATION_REQUEST_MLS;
 
   if (mls)
-    _FH_CHECK_RETURN(
-        _faith_mls_sessions_enable(client->mls_sessions, conversation));
+    _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+        client->mls_sessions, conversation, NULL,
+        force_username_disclosure || disclose_username));
 
   payload[FAITH_CONVERSATION_REQUEST_SIZE] = flags;
 
-  return _client_client_send_command(
+  return _client_send_command(
       client, payload,
       flags ? sizeof(payload) : FAITH_CONVERSATION_REQUEST_SIZE,
       FAITH_COMMAND_CONVERSATION_REQUEST, _client_notify_command_result, NULL);
-}
-
-faith_status_code_t faith_client_respond_conversation(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *requester, bool accepted) {
-  return faith_client_respond_conversation_with_policy(
-      client, conversation, requester, accepted, false, false);
-}
-
-faith_status_code_t faith_client_respond_conversation_with_policy(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *requester, bool accepted,
-    bool force_username_disclosure, bool disclose_username) {
-  return faith_client_respond_conversation_with_request_flags(
-      client, conversation, requester, accepted,
-      force_username_disclosure ? FAITH_CONVERSATION_REQUEST_FORCE : 0,
-      disclose_username);
 }
 
 faith_status_code_t faith_client_respond_conversation_with_request_flags(
@@ -3279,9 +3101,15 @@ faith_status_code_t faith_client_respond_conversation_with_request_flags(
                                        &signature_size, msg, msg_size));
 
   const bool offer_keypackage =
-      accepted && (request_flags & FAITH_CONVERSATION_REQUEST_MLS);
+      accepted &&
+      ((request_flags & FAITH_CONVERSATION_REQUEST_MLS) ||
+       _faith_mls_sessions_enabled(client->mls_sessions, conversation));
+  if (offer_keypackage)
+    _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+        client->mls_sessions, conversation, requester,
+        force_username_disclosure || disclose_username));
 
-  return _client_client_send_command(
+  return _client_send_command(
       client, payload, signature_offset + signature_size,
       FAITH_COMMAND_CONVERSATION_RESPONSE, _client_notify_command_result,
       offer_keypackage ? conversation : NULL);
@@ -3295,12 +3123,21 @@ faith_client_deliver_group(faith_client_t             *client,
       count > FAITH_GROUP_MAX_TARGETS)
     return FAITH_ERR_INVALID;
 
-  if (packet->kind == FAITH_GROUP_CREATE && client->enable_mls) {
+  if (packet->kind == FAITH_GROUP_CREATE && packet->n_members == 1 &&
+      client->enable_mls) {
     faith_conversation_id_t conversation;
     memcpy(conversation.bytes, packet->conversation_id,
            sizeof(conversation.bytes));
-    _FH_CHECK_RETURN(
-        _faith_mls_sessions_enable(client->mls_sessions, &conversation));
+    _FH_CHECK_RETURN(_faith_mls_sessions_enable(client->mls_sessions,
+                                                &conversation, NULL, false));
+  }
+
+  if (packet->kind == FAITH_GROUP_MESSAGE) {
+    bool                handled;
+    faith_status_code_t rc = _faith_mls_sessions_deliver(
+        client->mls_sessions, client, packet, targets, count, &handled);
+    if (rc != FAITH_OK || handled)
+      return rc;
   }
 
   if (packet->kind == FAITH_GROUP_UPDATE) {
@@ -3322,56 +3159,25 @@ faith_status_code_t _faith_client_deliver_group_immediate(
     return FAITH_ERR_INVALID;
 
   uint8_t payload[2 + 16 * FAITH_GROUP_MAX_TARGETS + FAITH_GROUP_MAX_PACKET];
-  payload[0] = count >> 8;
-  payload[1] = count;
+  uint16_t header = count;
+  if (packet->kind == FAITH_GROUP_CREATE) {
+    faith_conversation_id_t conversation;
+    memcpy(conversation.bytes, packet->conversation_id,
+           sizeof(conversation.bytes));
+    if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation))
+      header |= FAITH_GROUP_DELIVERY_MLS;
+  }
+
+  payload[0] = header >> 8;
+  payload[1] = header;
   memcpy(payload + 2, targets, count * 16);
   size_t size = 0, offset = 2 + count * 16;
   _FH_CHECK_RETURN(faith_group_encode(payload + offset,
                                       sizeof(payload) - offset, &size, packet));
 
-  return _client_client_send_command(client, payload, offset + size,
-                                     FAITH_COMMAND_GROUP_DELIVER,
-                                     _client_notify_command_result, NULL);
-}
-
-faith_status_code_t faith_client_create_group(faith_client_t        *client,
-                                              const faith_auth_id_t *peers,
-                                              size_t                 count,
-                                              uint8_t conversation_id[16]) {
-  if (!client || count >= FAITH_GROUP_MAX_MEMBERS || (count && !peers))
-    return FAITH_ERR_INVALID;
-  faith_group_packet_t packet = {.format = FAITH_GROUP_PLAINTEXT_V1,
-                                 .kind = FAITH_GROUP_CREATE,
-                                 .n_members = count + 1};
-
-  packet.members[0] = client->ident.auth_id;
-
-  if (count)
-    memcpy(packet.members + 1, peers, count * sizeof(*peers));
-  _FH_CHECK_RETURN(faith_random_bytes(packet.conversation_id, 16));
-  _FH_CHECK_RETURN(faith_random_bytes(packet.message_id, 16));
-  if (count) {
-    if (!conversation_id)
-      return FAITH_ERR_INVALID;
-
-    faith_conversation_id_t id;
-    memcpy(id.bytes, packet.conversation_id, sizeof(id.bytes));
-    memcpy(conversation_id, id.bytes, sizeof(id.bytes));
-
-    for (size_t i = 0; i < count; i++)
-      _FH_CHECK_RETURN(
-          faith_client_request_conversation(client, &id, &peers[i]));
-
-    return FAITH_OK;
-  }
-
-  _FH_CHECK_RETURN(faith_client_deliver_group(client, &packet, packet.members,
-                                              packet.n_members));
-
-  if (conversation_id)
-    memcpy(conversation_id, packet.conversation_id, 16);
-
-  return FAITH_OK;
+  return _client_send_command(client, payload, offset + size,
+                              FAITH_COMMAND_GROUP_DELIVER,
+                              _client_notify_command_result, NULL);
 }
 
 faith_status_code_t
@@ -3454,40 +3260,6 @@ faith_status_code_t _faith_client_mls_keypackage_export(
   return rc;
 }
 
-faith_status_code_t
-_faith_client_mls_join_key_get(faith_client_t *client,
-                               const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
-                               faith_mls_join_key_t *out) {
-  if (!client || !ref || !out)
-    return FAITH_ERR_INVALID;
-
-  faith_status_code_t rc = FAITH_ERR_NOT_FOUND;
-  pthread_mutex_lock(&client->lock);
-  for (faith_mls_pending_keypackage_t *p = client->mls_keypackages; p;
-       p = p->next) {
-    if (!memcmp(ref, p->ref, FAITH_MLS_KEYPACKAGE_REF_SIZE)) {
-      *out = p->join;
-      rc = FAITH_OK;
-      break;
-    }
-  }
-  pthread_mutex_unlock(&client->lock);
-
-  if (rc == FAITH_ERR_NOT_FOUND)
-    rc = _faith_mls_sessions_keypackage_get(client->mls_sessions, ref, out);
-
-  return rc;
-}
-
-faith_status_code_t
-faith_mls_update_group(faith_client_t                *client,
-                       const faith_conversation_id_t *conversation) {
-  if (!client || !conversation)
-    return FAITH_ERR_INVALID;
-
-  return _faith_mls_sessions_update(client->mls_sessions, client, conversation);
-}
-
 faith_status_code_t _faith_client_mls_keypackage_discard(
     faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
   if (!client || !ref)
@@ -3510,11 +3282,10 @@ faith_status_code_t _faith_client_mls_keypackage_discard(
   }
 
   pthread_mutex_unlock(&client->lock);
-  faith_status_code_t rc = removed ? FAITH_OK : FAITH_ERR_NOT_FOUND;
-  faith_status_code_t stored =
+  const faith_status_code_t stored =
       _faith_mls_sessions_keypackage_discard(client->mls_sessions, ref);
-  if (stored != FAITH_OK && stored != FAITH_ERR_NOT_FOUND && rc == FAITH_OK)
-    rc = stored;
+  const faith_status_code_t rc =
+      removed && stored == FAITH_ERR_NOT_FOUND ? FAITH_OK : stored;
   _faith_mls_keypackages_destroy(removed);
 
   return rc;
@@ -3523,6 +3294,51 @@ faith_status_code_t _faith_client_mls_keypackage_discard(
 faith_status_code_t _faith_client_send_command(faith_client_t *client,
                                                uint8_t *data, size_t size,
                                                faith_command_type_t type) {
-  return _client_client_send_command(client, data, size, type,
-                                     _client_notify_command_result, NULL);
+  return _client_send_command(client, data, size, type,
+                              _client_notify_command_result, NULL);
+}
+
+faith_status_code_t
+_faith_client_send_mls_chat(faith_client_t                    *client,
+                            const faith_mls_message_wrapper_t *wrapper) {
+  uint8_t           payload[FAITH_COMMAND_PAYLOAD_SIZE_MAX];
+  faith_body_size_t size;
+  _FH_CHECK_RETURN(faith_mls_message_wrapper_encode(payload, sizeof(payload),
+                                                    &size, wrapper));
+
+  return _client_send_command(client, payload, size,
+                              FAITH_COMMAND_MLS_APPLICATION,
+                              _client_notify_mls_chat_result, NULL);
+}
+
+faith_status_code_t _faith_client_publish_mls_application(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    uint64_t sequence, uint32_t type, const uint8_t *data, size_t size) {
+  const bool chat = type == FAITH_CLIENT_AUTHENTICATED_CHAT_EVENT;
+  char      *copy = malloc(size);
+  if (!copy)
+    return FAITH_ERR_NOMEM;
+
+  memcpy(copy, data, size);
+  faith_status_code_t rc = FAITH_OK;
+  if (client->store_event)
+    rc = client->store_event(client->store_event_context,
+                             &client->ident.auth_id, &client->ident.device_id,
+                             sequence, type, data, size);
+
+  if (rc == FAITH_OK) {
+    rc = _client_push_event_ex(
+        client,
+        chat ? FAITH_EVENT_GROUP_RECEIVED
+             : FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED,
+        sequence, chat ? FAITH_GROUP_MESSAGE : 0, conversation->bytes, NULL,
+        chat ? "mls" : NULL, copy, size);
+  }
+
+  if (rc != FAITH_OK) {
+    OPENSSL_cleanse(copy, size);
+    free(copy);
+  }
+
+  return rc;
 }

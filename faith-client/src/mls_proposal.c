@@ -67,8 +67,11 @@ static faith_status_code_t
 _mls_proposal_add(faith_mls_tree_t *tree, const faith_mls_proposal_t *proposal,
                   uint64_t now, uint32_t *index) {
   const uint8_t         *data = proposal->body.package;
-  const size_t           size = sizeof(proposal->body.package);
+  const size_t           size = proposal->package_size;
   faith_mls_keypackage_t package;
+  if (size > sizeof(proposal->body.package))
+    return FAITH_ERR_INVALID;
+
   _FH_CHECK_RETURN(faith_mls_keypackage_decode(data, size, &package));
   _FH_CHECK_RETURN(faith_mls_keypackage_verify(data, size, &package.auth_id,
                                                &package.device_id, now));
@@ -86,7 +89,8 @@ _mls_proposal_add(faith_mls_tree_t *tree, const faith_mls_proposal_t *proposal,
   }
 
   faith_mls_leaf_t leaf;
-  _FH_CHECK_RETURN(faith_mls_package_leaf(data, &leaf));
+  _FH_CHECK_RETURN(faith_mls_package_leaf(((faith_mls_span_t){data, size}),
+                                         &leaf));
 
   return faith_mls_tree_add(tree, &leaf, index);
 }
@@ -124,13 +128,14 @@ faith_mls_proposal_encode(const faith_mls_proposal_t *proposal,
 
   switch (proposal->type) {
   case FH_MLS_PROPOSAL_ADD:
-    if (memcmp(proposal->body.package, package_header, sizeof(package_header)))
+    if (proposal->package_size < FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE ||
+        proposal->package_size > sizeof(proposal->body.package) ||
+        memcmp(proposal->body.package, package_header, sizeof(package_header)))
       return FAITH_ERR_INVALID;
 
     FAITH_APPEND_RETURN(out->data, sizeof(out->data), out->size,
                         proposal->body.package + sizeof(package_header),
-                        sizeof(proposal->body.package) -
-                            sizeof(package_header));
+                        proposal->package_size - sizeof(package_header));
     break;
 
   case FH_MLS_PROPOSAL_UPDATE:
@@ -164,12 +169,15 @@ faith_status_code_t faith_mls_proposal_decode(const uint8_t *data, size_t size,
   FAITH_DECODE_U16_BE_RETURN(data, size, pos, proposal.type);
 
   switch (proposal.type) {
-  case FH_MLS_PROPOSAL_ADD:
+  case FH_MLS_PROPOSAL_ADD: {
+    const size_t start = pos;
+    _FH_CHECK_RETURN(faith_mls_keypackage_body_end(data, size, &pos));
+    proposal.package_size = sizeof(package_header) + pos - start;
     memcpy(proposal.body.package, package_header, sizeof(package_header));
-    FAITH_DECODE_RETURN(data, size, pos,
-                        proposal.body.package + sizeof(package_header),
-                        sizeof(proposal.body.package) - sizeof(package_header));
+    memcpy(proposal.body.package + sizeof(package_header), data + start,
+           pos - start);
     break;
+  }
 
   case FH_MLS_PROPOSAL_UPDATE:
     _FH_CHECK_RETURN(
@@ -209,29 +217,28 @@ faith_mls_proposal_ref(faith_mls_span_t authenticated,
   return faith_mls_digest(input.data, input.size, out);
 }
 
-faith_status_code_t faith_mls_package_leaf(
-    const uint8_t     package[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE],
-    faith_mls_leaf_t *leaf) {
-  if (!package || !leaf ||
-      memcmp(package, package_header, sizeof(package_header)))
+faith_status_code_t faith_mls_package_leaf(faith_mls_span_t package,
+                                           faith_mls_leaf_t *leaf) {
+  if (!package.data || package.size < sizeof(package_header) || !leaf ||
+      memcmp(package.data, package_header, sizeof(package_header)))
     return FAITH_ERR_INVALID;
 
-  const size_t size = FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE;
-  size_t       pos = sizeof(package_header);
-  uint16_t     version, suite;
-  FAITH_DECODE_U16_BE_RETURN(package, size, pos, version);
-  FAITH_DECODE_U16_BE_RETURN(package, size, pos, suite);
+  size_t   pos = sizeof(package_header);
+  uint16_t version, suite;
+  FAITH_DECODE_U16_BE_RETURN(package.data, package.size, pos, version);
+  FAITH_DECODE_U16_BE_RETURN(package.data, package.size, pos, suite);
   if (version != FAITH_MLS_VERSION || suite != FAITH_MLS_CIPHER_SUITE)
     return FAITH_ERR_UNSUPPORTED_VER;
 
   const uint8_t *init_key;
   size_t         key_size;
-  FAITH_DECODE_MLS_VECTOR_RETURN(package, size, pos, init_key, key_size);
+  FAITH_DECODE_MLS_VECTOR_RETURN(package.data, package.size, pos, init_key,
+                                 key_size);
   (void)init_key;
   if (key_size != FAITH_MLS_KEY_SIZE)
     return FAITH_ERR_INVALID;
 
-  return faith_mls_leaf_decode(package, size, &pos, leaf);
+  return faith_mls_leaf_decode(package.data, package.size, &pos, leaf);
 }
 
 faith_status_code_t faith_mls_apply_proposals(
