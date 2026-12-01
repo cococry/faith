@@ -5,8 +5,8 @@
 #include <third_party/nob.h>
 
 extern "C" {
-#include "../src/mls_group.h"
-#include "../src/mls_session.h"
+#include "mls_group.h"
+#include "mls_session.h"
 #include <faith-proto/codec/mls.h>
 }
 

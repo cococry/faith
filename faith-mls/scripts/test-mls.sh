@@ -67,7 +67,8 @@ build_native faith-mls
 build_native faith-client
 
 "${CXX:-c++}" -std=c++17 -Wall -Wextra \
-    -I"$client/include" -I"$repo/faith-proto/include" -I"$repo/third_party" \
+    -I"$mls/include" -I"$client/include" -I"$repo/faith-proto/include" \
+    -I"$repo/third_party" \
     -I"$reference/include" -I"$reference_build/include" \
     -I"$reference/lib/mls_vectors/include" -I"$reference/lib/bytes/include" \
     -I"$reference/lib/tls_syntax/include" -I"$reference/lib/hpke/include" \
