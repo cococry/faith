@@ -1460,6 +1460,242 @@ void check_group_transitions(mls::CipherSuite suite) {
   check_private_messages(owner, bob, *reference_rejoined);
 }
 
+void check_max_group() {
+  const auto                    now = static_cast<uint64_t>(std::time(nullptr));
+  const faith_conversation_id_t conversation{{4, 5, 6}};
+  const faith_auth_id_t         inviter{{1}};
+  const auto                    owner_key = member_key(1, now);
+  faith_mls_group_t             owner{}, received{};
+  require(faith_mls_group_create(&conversation, &owner_key, &owner) == FAITH_OK,
+          "create max group");
+
+  faith_mls_join_key_t                                      last{};
+  std::array<faith_mls_proposal_t, FAITH_MLS_PROPOSALS_MAX> proposals{};
+  for (size_t i = 0; i < proposals.size(); i++) {
+    last = member_key(i + 2, now);
+    proposals[i] = add_proposal(last, 0);
+  }
+
+  faith_mls_commit_t commit{};
+  require(faith_mls_group_commit(&owner, proposals.data(), proposals.size(), 0,
+                                 now, &commit) == FAITH_OK,
+          "largest group fits command payload");
+  require(faith_mls_group_join(&conversation, &inviter, &last,
+                               wire_buffer(commit.welcome),
+                               &received) == FAITH_OK &&
+              received.tree.leaf_count == FH_MLS_TREE_LEAVES &&
+              !std::memcmp(received.init_secret, commit.next.init_secret,
+                           FAITH_MLS_KEY_SIZE),
+          "last member synchronized in a full group");
+}
+
+void check_keypackage_extensions(mls::CipherSuite suite) {
+  const auto              now = static_cast<uint64_t>(std::time(nullptr));
+  const auto              native_key = member_key(3, now);
+  const faith_auth_id_t   auth{{3}};
+  const faith_device_id_t device{{3, 1}};
+  const auto              package = std::get<mls::KeyPackage>(
+      ref_message({native_key.package, sizeof(native_key.package)}).message);
+  const auto signing = mls::SignaturePrivateKey::parse(
+      suite,
+      std::vector<uint8_t>(native_key.signing,
+                           native_key.signing + sizeof(native_key.signing)));
+  const auto verify = [&](const mls::bytes_ns::bytes &wire) {
+    return faith_mls_keypackage_verify(wire.data(), wire.size(), &auth, &device,
+                                       now);
+  };
+  const auto envelope = [](const mls::KeyPackage &kp) {
+    return mls::tls::marshal(mls::MLSMessage{kp});
+  };
+  require(verify(envelope(package)) == FAITH_OK,
+          "unmodified KeyPackage is valid");
+
+  std::array<mls::KeyPackage, 3> probes{package, package, package};
+  probes[0].extensions.add(0x0a0a, mls::bytes_ns::bytes(210, 0xa5));
+  probes[1].leaf_node.capabilities.extensions.push_back(0x0a0a);
+  probes[1].leaf_node.extensions.add(0x0a0a, {0xa5});
+  probes[2].leaf_node.capabilities.cipher_suites.push_back(
+      static_cast<mls::CipherSuite::ID>(0x0a0a));
+  for (auto &probe : probes) {
+    probe.leaf_node.sign(suite, signing, std::nullopt);
+    probe.sign(signing);
+    require(probe.verify() && verify(envelope(probe)) == FAITH_OK,
+            "RFC 9420 @13.4 accepts a signed KeyPackage with an unknown value");
+  }
+
+  auto combined = probes[1];
+  combined.extensions = probes[0].extensions;
+  combined.leaf_node.capabilities.cipher_suites =
+      probes[2].leaf_node.capabilities.cipher_suites;
+  combined.leaf_node.sign(suite, signing, std::nullopt);
+  combined.sign(signing);
+  const auto extended = envelope(combined);
+
+  auto malformed = combined;
+  malformed.extensions.extensions[0].data.at(0) ^= 1;
+  require(verify(envelope(malformed)) == FAITH_ERR_UNAUTHORIZED,
+          "the KeyPackage signature binds the ignored outer extension bytes");
+  malformed = combined;
+  malformed.leaf_node.extensions.extensions[0].data.at(0) ^= 1;
+  malformed.sign(signing);
+  require(verify(envelope(malformed)) == FAITH_ERR_UNAUTHORIZED,
+          "the LeafNode signature binds the ignored leaf extension bytes");
+
+  malformed = combined;
+  malformed.extensions.extensions.push_back(malformed.extensions.extensions[0]);
+  malformed.sign(signing);
+  require(verify(envelope(malformed)) == FAITH_ERR_BAD_ENVELOPE,
+          "RFC 9420 @13.4 rejects duplicate unknown KeyPackage extensions");
+  malformed = combined;
+  malformed.leaf_node.extensions.extensions.push_back(
+      malformed.leaf_node.extensions.extensions[0]);
+  malformed.leaf_node.sign(suite, signing, std::nullopt);
+  malformed.sign(signing);
+  require(verify(envelope(malformed)) == FAITH_ERR_BAD_ENVELOPE,
+          "RFC 9420 @13.4 rejects duplicate unknown LeafNode extensions");
+  malformed = combined;
+  malformed.leaf_node.capabilities.extensions.clear();
+  malformed.leaf_node.sign(suite, signing, std::nullopt);
+  malformed.sign(signing);
+  require(verify(envelope(malformed)) == FAITH_ERR_BAD_ENVELOPE,
+          "RFC 9420 @7.3 requires the leaf to advertise its non-default "
+          "extensions");
+
+  std::array<uint8_t, FAITH_MLS_KEYPACKAGE_REF_SIZE> actual_ref{};
+  const auto expected_ref = suite.ref(combined);
+  require(faith_mls_keypackage_reference(extended.data(), extended.size(),
+                                         actual_ref.data()) == FAITH_OK &&
+              !std::memcmp(actual_ref.data(), expected_ref.data(),
+                           actual_ref.size()),
+          "the full extended KeyPackage contributes to the MLSpp reference");
+
+  const auto                    creator = member_key(1, now);
+  const auto                    peer = member_key(2, now);
+  const faith_conversation_id_t id{{41, 5}};
+  const faith_auth_id_t         inviter{{1}};
+  faith_mls_group_t             owner{}, recipient{}, next{};
+  faith_mls_commit_t            commit{};
+  const auto                    first_add = add_proposal(peer, 0);
+  require(faith_mls_group_create(&id, &creator, &owner) == FAITH_OK &&
+              faith_mls_group_commit(&owner, &first_add, 1, 0, now, &commit) ==
+                  FAITH_OK &&
+              faith_mls_group_join(&id, &inviter, &peer,
+                                   wire_buffer(commit.welcome),
+                                   &recipient) == FAITH_OK,
+          "set up a native two-member group before the extended Add");
+  owner = commit.next;
+
+  const auto add_wire = mls::tls::marshal(mls::Proposal{mls::Add{combined}});
+  faith_mls_proposal_t add{};
+  size_t               offset = 0;
+  require(faith_mls_proposal_decode(add_wire.data(), add_wire.size(), &offset,
+                                    0, &add) == FAITH_OK &&
+              offset == add_wire.size() &&
+              add.package_size == extended.size() &&
+              !std::memcmp(add.body.package, extended.data(), extended.size()),
+          "an inline Add retains the complete signed MLSpp KeyPackage");
+  require(faith_mls_group_commit(&owner, &add, 1, 0, now, &commit) == FAITH_OK,
+          "build a Commit and Welcome with the extended Add");
+  const faith_mls_message_wrapper_t wrapper{
+      id, commit.commit.data,
+      static_cast<faith_body_size_t>(commit.commit.size)};
+  faith_mls_delivery_t delivery{};
+  require(faith_mls_delivery_decode(&wrapper, FAITH_COMMAND_MLS_COMMIT,
+                                    &delivery) == FAITH_OK &&
+              delivery.count == 1 &&
+              delivery.changes[0].kind == FAITH_MLS_ADD &&
+              !std::memcmp(delivery.changes[0].ref, expected_ref.data(),
+                           expected_ref.size()),
+          "the Delivery Service codec resolves the extended Add reference");
+  require(faith_mls_group_apply_commit(&recipient, wire_buffer(commit.commit),
+                                       nullptr, 0, nullptr, now,
+                                       &next) == FAITH_OK,
+          "an existing client applies the extended Add Commit");
+  auto joined = reference_join(suite, native_key, commit.welcome, &combined);
+  check_group(commit.next, joined);
+  check_group(next, joined);
+}
+
+void check_group_info_extensions(mls::CipherSuite suite) {
+  const auto                    now = static_cast<uint64_t>(std::time(nullptr));
+  const auto                    creator = member_key(1, now);
+  const auto                    joiner = member_key(2, now);
+  const faith_conversation_id_t id{{42, 5}};
+  const faith_auth_id_t         inviter{{1}};
+  const auto                    add = add_proposal(joiner, 0);
+  faith_mls_group_t             owner{};
+  faith_mls_commit_t            commit{};
+  require(faith_mls_group_create(&id, &creator, &owner) == FAITH_OK &&
+              faith_mls_group_commit(&owner, &add, 1, 0, now, &commit) ==
+                  FAITH_OK,
+          "create the base Welcome for the GroupInfo tests");
+  const auto welcome =
+      std::get<mls::Welcome>(ref_message(wire_buffer(commit.welcome)).message);
+  const auto package = std::get<mls::KeyPackage>(
+      ref_message({joiner.package, sizeof(joiner.package)}).message);
+  const auto init = mls::HPKEPrivateKey::parse(
+      suite,
+      std::vector<uint8_t>(joiner.init, joiner.init + sizeof(joiner.init)));
+  const auto signing = mls::SignaturePrivateKey::parse(
+      suite, std::vector<uint8_t>(creator.signing,
+                                  creator.signing + sizeof(creator.signing)));
+  const auto secrets = welcome.decrypt_secrets(0, init);
+  const auto original = welcome.decrypt(secrets.joiner_secret, {});
+  const auto validate = [&](const mls::GroupInfo &info,
+                            faith_status_code_t   expected,
+                            const char           *description) {
+    mls::Welcome changed(suite, secrets.joiner_secret, {}, info);
+    changed.encrypt(package, secrets.path_secret
+                                 ? std::optional{secrets.path_secret->secret}
+                                 : std::nullopt);
+    const auto        wire = mls::tls::marshal(mls::MLSMessage{changed});
+    faith_mls_group_t out{};
+    out.epoch = UINT64_MAX;
+    require(faith_mls_group_join(&id, &inviter, &joiner,
+                                 {wire.data(), wire.size()},
+                                 &out) == expected &&
+                out.epoch ==
+                    (expected == FAITH_OK ? commit.next.epoch : UINT64_MAX),
+            description);
+  };
+
+  auto info = original;
+  info.extensions.add(0x0a0a, {0xa5});
+  info.sign(original.signer, signing);
+  validate(info, FAITH_OK,
+           "RFC 9420 @13.4 ignores an unknown GroupInfo extension");
+
+  info.extensions.extensions.push_back({0x0a0a, {0xef}});
+  info.sign(original.signer, signing);
+  validate(info, FAITH_ERR_INVALID,
+           "RFC 9420 @13.4 rejects duplicate unknown GroupInfo extensions");
+
+  info = original;
+  info.group_context.extensions.add(0xfa01, {0xa5});
+  info.sign(original.signer, signing);
+  validate(
+      info, FAITH_ERR_INVALID,
+      "RFC 9420 @13.4 rejects an unknown GroupContext extension in a Welcome");
+
+  info = original;
+  info.signature.at(0) ^= 1;
+  validate(info, FAITH_ERR_NOT_EQUAL,
+           "RFC 9420 @12.4.3.1 verifies the GroupInfo signature after opening "
+           "the Welcome");
+
+  info = original;
+  info.group_context.tree_hash.at(0) ^= 1;
+  info.sign(original.signer, signing);
+  validate(info, FAITH_ERR_CRYPTO,
+           "RFC 9420 @12.4.3.1 checks the signed GroupInfo ratchet tree hash");
+
+  info = original;
+  info.confirmation_tag.at(0) ^= 1;
+  info.sign(original.signer, signing);
+  validate(info, FAITH_ERR_CRYPTO,
+           "RFC 9420 @12.4.3.1 checks the signed GroupInfo confirmation tag");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1479,6 +1715,9 @@ int main(int argc, char **argv) {
   check_public_messages(suite);
   check_secret_tree(suite);
   check_group_transitions(suite);
+  check_max_group();
+  check_keypackage_extensions(suite);
+  check_group_info_extensions(suite);
   std::cout << "Encrypted Welcomes and mixed Commit group transitions verified "
                "in both directions\n";
   std::cout << "MLSpp tree math, validation, operations, epoch keys, and "
