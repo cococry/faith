@@ -377,19 +377,6 @@ bool faith_mls_group_active(const faith_mls_group_t *group) {
 }
 
 faith_status_code_t
-faith_mls_group_send_proposal(const faith_mls_group_t    *group,
-                              const faith_mls_proposal_t *proposal,
-                              uint64_t now, faith_mls_buffer_t *out) {
-  if (!faith_mls_group_active(group) || !proposal || !out ||
-      proposal->sender != group->local.leaf)
-    return FAITH_ERR_INVALID;
-
-  _FH_CHECK_RETURN(_mls_group_valid_proposal(group, proposal, now));
-
-  return _mls_group_proposal_wire(group, proposal, out, NULL);
-}
-
-faith_status_code_t
 faith_mls_group_update_proposal(const faith_mls_group_t  *group,
                                 faith_mls_buffer_t       *out,
                                 faith_mls_local_update_t *update) {

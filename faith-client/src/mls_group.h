@@ -49,11 +49,6 @@ faith_status_code_t faith_mls_group_context(const faith_mls_group_t *group,
 bool faith_mls_group_active(const faith_mls_group_t *group);
 
 faith_status_code_t
-faith_mls_group_send_proposal(const faith_mls_group_t    *group,
-                              const faith_mls_proposal_t *proposal,
-                              uint64_t now, faith_mls_buffer_t *out);
-
-faith_status_code_t
 faith_mls_group_update_proposal(const faith_mls_group_t  *group,
                                 faith_mls_buffer_t       *out,
                                 faith_mls_local_update_t *update);

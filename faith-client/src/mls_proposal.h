@@ -2,11 +2,11 @@
 
 #include "mls_path.h"
 
-typedef enum {
+enum {
   FH_MLS_PROPOSAL_ADD = 1,
   FH_MLS_PROPOSAL_UPDATE = 2,
   FH_MLS_PROPOSAL_REMOVE = 3,
-} faith_mls_proposal_type_t;
+};
 
 typedef struct {
   uint16_t type;

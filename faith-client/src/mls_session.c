@@ -1317,51 +1317,6 @@ faith_status_code_t _faith_mls_sessions_message_event(
   return rc;
 }
 
-faith_status_code_t
-_faith_mls_sessions_update(faith_mls_sessions_t          *sessions,
-                           faith_client_t                *client,
-                           const faith_conversation_id_t *conversation) {
-  if (!sessions || !client || !conversation)
-    return FAITH_ERR_INVALID;
-
-  pthread_mutex_lock(&sessions->lock);
-  faith_mls_session_t *session =
-      _mls_session_find(sessions, conversation, false);
-  faith_status_code_t rc = FAITH_ERR_NOT_FOUND;
-  if (session && session->active && !session->pending_commit &&
-      !session->has_update) {
-    faith_mls_buffer_t       message = {0};
-    faith_mls_local_update_t update = {0};
-    rc = faith_mls_group_update_proposal(&session->group, &message, &update);
-    if (rc == FAITH_OK) {
-      uint64_t             now;
-      faith_mls_proposal_t proposal;
-      rc = session->proposal_count < FAITH_MLS_PROPOSALS_MAX
-               ? _mls_session_now(&now)
-               : FAITH_ERR_TOO_LARGE;
-      if (rc == FAITH_OK)
-        rc = faith_mls_group_read_proposal(
-            &session->group, (faith_mls_span_t){message.data, message.size},
-            now, &proposal);
-      if (rc == FAITH_OK) {
-        session->update = update;
-        session->has_update = true;
-        session->update_message = message;
-        session->proposals[session->proposal_count++] = proposal;
-        rc = _mls_session_save_locked(sessions);
-      }
-      if (rc == FAITH_OK) {
-        rc = _mls_session_send(client, FAITH_COMMAND_MLS_PROPOSAL, conversation,
-                               message.data, message.size);
-      }
-    }
-    OPENSSL_cleanse(&update, sizeof(update));
-  }
-
-  pthread_mutex_unlock(&sessions->lock);
-  return rc;
-}
-
 faith_status_code_t _faith_mls_sessions_group_update(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_group_packet_t *packet, const faith_auth_id_t *targets,

@@ -43,11 +43,6 @@ faith_status_code_t _faith_mls_sessions_message_event(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     faith_event_codec_type_t type, const faith_mls_message_wrapper_t *wrapper);
 
-faith_status_code_t
-_faith_mls_sessions_update(faith_mls_sessions_t          *sessions,
-                           faith_client_t                *client,
-                           const faith_conversation_id_t *conversation);
-
 faith_status_code_t _faith_mls_sessions_group_update(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_group_packet_t *packet, const faith_auth_id_t *targets,
