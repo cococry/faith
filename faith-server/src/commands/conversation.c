@@ -60,34 +60,8 @@ static faith_status_code_t _conversation_record_request(faith_db_t         *db,
                                                         conversation_job_t *job,
                                                         bool *notify) {
   _FH_CHECK_RETURN(conv_claim(db, job->conversation.bytes, &job->owner,
-                              &job->force, job->force || job->disclose));
-
-  if (job->mls) {
-    const char *values[] = {(const char *)job->conversation.bytes,
-                            (const char *)job->owner.bytes,
-                            (const char *)job->device.bytes};
-    const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE,
-                             FAITH_DEVICE_ID_SIZE};
-    const int   formats[] = {1, 1, 1};
-    PGresult   *res = PQexecParams(
-        db->conn,
-        "UPDATE conversations SET mls_creator_device = $3 "
-          "WHERE conversation_id = $1 AND owner_id = $2 AND "
-          "(mls_creator_device = $3 OR (mls_creator_device IS NULL AND NOT "
-          "EXISTS "
-          "(SELECT 1 FROM conversation_requests WHERE conversation_id = $1))) "
-          "RETURNING conversation_id",
-        3, NULL, values, lengths, formats, 0);
-    faith_status_code_t rc = FAITH_ERR_IO;
-
-    if (res && PQresultStatus(res) == PGRES_TUPLES_OK)
-      rc = PQntuples(res) == 1 ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
-
-    PQclear(res);
-
-    if (rc != FAITH_OK)
-      return rc;
-  }
+                              &job->force, job->force || job->disclose,
+                              job->mls ? &job->device : NULL));
 
   const char *values[] = {(const char *)job->conversation.bytes,
                           (const char *)job->recipient.bytes};
@@ -106,7 +80,7 @@ static faith_status_code_t _conversation_record_request(faith_db_t         *db,
     *notify = PQntuples(res) == 1;
     rc = FAITH_OK;
 
-    if (*notify && (job->force || job->disclose)) {
+    if (*notify && !job->mls && (job->force || job->disclose)) {
       const char *username = PQgetvalue(res, 0, 0);
       size_t      size = PQgetlength(res, 0, 0);
 
@@ -140,14 +114,18 @@ _conversation_record_response(faith_db_t *db, conversation_job_t *job,
   const int   lock_formats[] = {1, 1, 0};
   PGresult   *res =
       PQexecParams(db->conn,
-                   "SELECT 1 FROM conversations WHERE conversation_id = $1 AND "
+                   "SELECT mls_creator_device IS NOT NULL FROM conversations "
+                   "WHERE conversation_id = $1 AND "
                    "owner_id = $2 "
                    "AND force_username_disclosure = $3 FOR UPDATE",
                    3, NULL, lock_values, lock_lengths, lock_formats, 0);
   faith_status_code_t rc = FAITH_ERR_IO;
 
-  if (res && PQresultStatus(res) == PGRES_TUPLES_OK)
+  if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
     rc = PQntuples(res) == 1 ? FAITH_OK : FAITH_ERR_UNAUTHORIZED;
+    if (rc == FAITH_OK)
+      job->mls = PQgetvalue(res, 0, 0)[0] == 't';
+  }
 
   PQclear(res);
 
@@ -162,15 +140,17 @@ _conversation_record_response(faith_db_t *db, conversation_job_t *job,
                           job->accepted ? "true" : "false",
                           force,
                           job->disclose ? "true" : "false",
-                          limit};
+                          limit,
+                          job->mls ? "true" : "false"};
   const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE,
                            FAITH_AUTH_ID_SIZE,
                            FAITH_DEVICE_ID_SIZE,
                            0,
                            0,
                            0,
+                           0,
                            0};
-  const int   formats[] = {1, 1, 1, 0, 0, 0, 0};
+  const int   formats[] = {1, 1, 1, 0, 0, 0, 0, 0};
   res = PQexecParams(
       db->conn,
       "UPDATE conversation_requests r SET accepted = $4, "
@@ -179,7 +159,7 @@ _conversation_record_response(faith_db_t *db, conversation_job_t *job,
       "WHERE conversation_id = $1 AND mls_creator_device IS NOT NULL) THEN $3 "
       "END, "
       "disclosed_username = CASE WHEN $4 AND ($5::boolean OR $6::boolean) "
-      "THEN u.username END FROM users u "
+      "AND NOT $8::boolean THEN u.username END FROM users u "
       "WHERE r.conversation_id = $1 AND r.recipient_id = $2 AND u.auth_id = $2 "
       "AND r.accepted IS NULL "
       "AND (NOT ($4 AND ($5 OR $6)) OR u.username IS NOT NULL) "
@@ -188,7 +168,7 @@ _conversation_record_response(faith_db_t *db, conversation_job_t *job,
       "AND (NOT $4 OR (SELECT count(*) FROM conversation_requests "
       "WHERE conversation_id = $1 AND accepted IS TRUE) < $7::integer) "
       "RETURNING r.disclosed_username",
-      7, NULL, values, lengths, formats, 0);
+      8, NULL, values, lengths, formats, 0);
   rc = FAITH_ERR_IO;
 
   if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
@@ -347,7 +327,7 @@ static faith_status_code_t _conversation_run(faith_db_t *db, void *data) {
     size_t                 size = request ? FAITH_CONVERSATION_REQUEST_SIZE
                                           : FAITH_CONVERSATION_RESPONSE_SIZE;
 
-    if (request && job->force) {
+    if (request && job->force && !job->mls) {
       size = FAITH_CONVERSATION_POLICY_REQUEST_SIZE + strlen(job->username);
       memcpy(job->payload + FAITH_CONVERSATION_POLICY_REQUEST_SIZE,
              job->username, size - FAITH_CONVERSATION_POLICY_REQUEST_SIZE);
@@ -360,7 +340,7 @@ static faith_status_code_t _conversation_run(faith_db_t *db, void *data) {
                                            : FAITH_EVENT_CONVERSATION_RESPONSE,
                                    job->payload, size);
 
-    if (rc == FAITH_OK && request && job->disclose) {
+    if (rc == FAITH_OK && request && job->disclose && !job->mls) {
       /* send the owner's name separately so optional requests keep their wire
        * format */
       size_t  name_size = strlen(job->username);
@@ -376,7 +356,7 @@ static faith_status_code_t _conversation_run(faith_db_t *db, void *data) {
           FAITH_CONVERSATION_REQUEST_SIZE + 1 + name_size);
     }
 
-    if (rc == FAITH_OK && !request && job->accepted)
+    if (rc == FAITH_OK && !request && job->accepted && !job->mls)
       rc = _conversation_disclose(db, job);
   }
 
@@ -489,22 +469,24 @@ _conversation_submit(server_state_t *s, client_conn_t *cl,
 faith_status_code_t conv_claim(faith_db_t   *db,
                                const uint8_t id[FAITH_CONVERSATION_ID_SIZE],
                                const faith_auth_id_t *owner, const bool *force,
-                               bool disclose) {
+                               bool                     disclose,
+                               const faith_device_id_t *creator) {
   const char *values[] = {(const char *)id, (const char *)owner->bytes,
                           force ? (*force ? "true" : "false") : NULL,
-                          disclose ? "true" : "false"};
-  const int lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE, 0, 0};
-  const int formats[] = {1, 1, 0, 0};
-  PGresult *res =
-      PQexecParams(db->conn,
-                   "INSERT INTO conversations (conversation_id, owner_id, "
-                   "force_username_disclosure, disclosed_username) "
-                   "SELECT $1, auth_id, COALESCE($3::boolean, false), CASE "
-                   "WHEN $4::boolean THEN username END "
-                   "FROM users WHERE auth_id = $2 AND ($4::boolean IS NOT TRUE "
-                   "OR username IS NOT NULL) "
-                   "ON CONFLICT DO NOTHING",
-                   4, NULL, values, lengths, formats, 0);
+                          disclose ? "true" : "false",
+                          creator ? (const char *)creator->bytes : NULL};
+  const int   lengths[] = {FAITH_CONVERSATION_ID_SIZE, FAITH_AUTH_ID_SIZE, 0, 0,
+                           FAITH_DEVICE_ID_SIZE};
+  const int   formats[] = {1, 1, 0, 0, 1};
+  PGresult   *res = PQexecParams(
+      db->conn,
+      "INSERT INTO conversations (conversation_id, owner_id, "
+        "force_username_disclosure, disclosed_username, mls_creator_device) "
+        "SELECT $1, auth_id, COALESCE($3::boolean, false), CASE "
+        "WHEN $4::boolean AND $5::bytea IS NULL THEN username END, $5 "
+        "FROM users WHERE auth_id = $2 AND (NOT $4 OR username IS NOT NULL) "
+        "ON CONFLICT DO NOTHING",
+      5, NULL, values, lengths, formats, 0);
   bool ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
   PQclear(res);
 
@@ -513,12 +495,15 @@ faith_status_code_t conv_claim(faith_db_t   *db,
 
   res = PQexecParams(
       db->conn,
-      "SELECT 1 FROM conversations "
-      "WHERE conversation_id = $1 AND owner_id = $2 "
-      "AND ($3::boolean IS NULL OR (force_username_disclosure = $3 "
-      "AND (disclosed_username IS NOT NULL) = $4::boolean)) "
-      "FOR UPDATE",
-      4, NULL, values, lengths, formats, 0);
+      "SELECT 1 FROM conversations c JOIN users u ON u.auth_id = c.owner_id "
+      "WHERE c.conversation_id = $1 AND c.owner_id = $2 "
+      "AND (NOT $4 OR u.username IS NOT NULL) "
+      "AND ($5::bytea IS NULL OR c.mls_creator_device = $5) "
+      "AND ($3::boolean IS NULL OR (c.force_username_disclosure = $3 "
+      "AND c.mls_creator_device IS NOT DISTINCT FROM $5 "
+      "AND ($5 IS NOT NULL OR (c.disclosed_username IS NOT NULL) = $4))) "
+      "FOR UPDATE OF c",
+      5, NULL, values, lengths, formats, 0);
   faith_status_code_t rc = FAITH_ERR_IO;
 
   if (res && PQresultStatus(res) == PGRES_TUPLES_OK)

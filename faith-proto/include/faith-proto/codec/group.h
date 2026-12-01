@@ -10,6 +10,7 @@
 #define FAITH_GROUP_MAX_PACKET                                                 \
   (FAITH_GROUP_HEADER_SIZE + 16u * FAITH_GROUP_MAX_MEMBERS +                   \
    FAITH_GROUP_MAX_TEXT)
+#define FAITH_GROUP_DELIVERY_MLS 0x8000u
 #define FAITH_GROUP_PLAINTEXT_V1         1u
 #define FAITH_GROUP_EVENT_SENDER_SIZE    16u
 #define FAITH_GROUP_EVENT_TIMESTAMP_SIZE 8u
