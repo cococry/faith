@@ -19,7 +19,6 @@ pub const GROUP_PACKET_EVENT: u32 = sys::FAITH_EVENT_GROUP_PACKET;
 
 pub const MLS_REQUEST_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_MLS as u8;
 pub const USERNAME_REQUIRED_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_FORCE as u8;
-pub const MLS_KEYPACKAGE_REF_SIZE: usize = sys::FAITH_MLS_KEYPACKAGE_REF_SIZE as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MlsMessageKind {
@@ -359,10 +358,6 @@ impl Event {
         Some(names)
     }
 
-    pub fn conversation_response(&self) -> Option<bool> {
-        (self.kind == EventKind::ConversationResponse).then_some(self.value1 == 1)
-    }
-
     pub fn mls_result(&self) -> Option<(MlsMessageKind, bool)> {
         if self.kind != EventKind::CommandResult {
             return None;
@@ -480,18 +475,7 @@ impl Client {
     pub fn start(&self) -> Result<()> {
         status(unsafe { sys::faith_client_start(self.raw.as_ptr()) })
     }
-    pub fn stop(&self) -> Result<()> {
-        status(unsafe { sys::faith_client_stop(self.raw.as_ptr()) })
-    }
-    pub fn reconnect(&self) -> Result<()> {
-        status(unsafe { sys::faith_client_reconnect(self.raw.as_ptr()) })
-    }
-    pub fn approve_pending_device(&self) -> Result<()> {
-        status(unsafe { sys::faith_client_approve_pending_device_auth(self.raw.as_ptr()) })
-    }
-    pub fn deny_pending_device(&self) -> Result<()> {
-        status(unsafe { sys::faith_client_deny_pending_device_auth(self.raw.as_ptr()) })
-    }
+
     /// Manual ACK is for callers without a storage callback, after durable commit.
     pub fn ack_events(&self, through: u64) -> Result<()> {
         status(unsafe { sys::faith_client_ack_events(self.raw.as_ptr(), through) })
@@ -504,23 +488,6 @@ impl Client {
         let mut device = sys::faith_device_id_t::default();
         status(unsafe { sys::faith_client_identity(self.raw.as_ptr(), &mut auth, &mut device) })?;
         Ok((Id(auth.bytes), Id(device.bytes)))
-    }
-    pub fn request_conversation(&self, conversation: Id, recipient: Id) -> Result<()> {
-        self.request_conversation_with_policy(conversation, recipient, false)
-    }
-
-    pub fn request_conversation_with_policy(
-        &self,
-        conversation: Id,
-        recipient: Id,
-        force_username_disclosure: bool,
-    ) -> Result<()> {
-        self.request_conversation_with_disclosure(
-            conversation,
-            recipient,
-            force_username_disclosure,
-            false,
-        )
     }
 
     pub fn request_conversation_with_disclosure(
@@ -545,60 +512,6 @@ impl Client {
         })
     }
 
-    pub fn request_conversation_with_options(
-        &self,
-        conversation: Id,
-        recipient: Id,
-        force_username_disclosure: bool,
-        disclose_username: bool,
-        mls: bool,
-    ) -> Result<()> {
-        let conversation = sys::faith_conversation_id_t {
-            bytes: conversation.0,
-        };
-        let recipient = sys::faith_auth_id_t { bytes: recipient.0 };
-        status(unsafe {
-            sys::faith_client_request_conversation_with_options(
-                self.raw.as_ptr(),
-                &conversation,
-                &recipient,
-                force_username_disclosure,
-                disclose_username,
-                mls,
-            )
-        })
-    }
-
-    pub fn create_mls_keypackage(
-        &self,
-        not_before: u64,
-        not_after: u64,
-    ) -> Result<[u8; MLS_KEYPACKAGE_REF_SIZE]> {
-        let mut reference = [0; MLS_KEYPACKAGE_REF_SIZE];
-        status(unsafe {
-            sys::faith_mls_keypackage_create(
-                self.raw.as_ptr(),
-                not_before,
-                not_after,
-                reference.as_mut_ptr(),
-            )
-        })?;
-        Ok(reference)
-    }
-
-    pub fn offer_mls_keypackage(
-        &self,
-        conversation: Id,
-        reference: &[u8; MLS_KEYPACKAGE_REF_SIZE],
-    ) -> Result<()> {
-        let conversation = sys::faith_conversation_id_t {
-            bytes: conversation.0,
-        };
-        status(unsafe {
-            sys::faith_mls_keypackage_offer(self.raw.as_ptr(), &conversation, reference.as_ptr())
-        })
-    }
-
     pub fn send_mls(&self, kind: MlsMessageKind, conversation: Id, message: &[u8]) -> Result<()> {
         let wrapper = sys::faith_mls_message_wrapper_t {
             conversation_id: sys::faith_conversation_id_t {
@@ -611,39 +524,6 @@ impl Client {
                 .map_err(|_| Error::Invalid("MLS message too large"))?,
         };
         status(unsafe { sys::faith_mls_send(self.raw.as_ptr(), kind.command(), &wrapper) })
-    }
-
-    pub fn respond_conversation(
-        &self,
-        conversation: Id,
-        requester: Id,
-        accepted: bool,
-    ) -> Result<()> {
-        self.respond_conversation_with_policy(conversation, requester, accepted, false, false)
-    }
-
-    pub fn respond_conversation_with_policy(
-        &self,
-        conversation: Id,
-        requester: Id,
-        accepted: bool,
-        force_username_disclosure: bool,
-        disclose_username: bool,
-    ) -> Result<()> {
-        let conversation = sys::faith_conversation_id_t {
-            bytes: conversation.0,
-        };
-        let requester = sys::faith_auth_id_t { bytes: requester.0 };
-        status(unsafe {
-            sys::faith_client_respond_conversation_with_policy(
-                self.raw.as_ptr(),
-                &conversation,
-                &requester,
-                accepted,
-                force_username_disclosure,
-                disclose_username,
-            )
-        })
     }
 
     pub fn respond_conversation_with_request_flags(
@@ -687,13 +567,6 @@ impl Client {
                 targets.len(),
             )
         })
-    }
-
-    pub fn update_mls_group(&self, conversation: Id) -> Result<()> {
-        let conversation = sys::faith_conversation_id_t {
-            bytes: conversation.0,
-        };
-        status(unsafe { sys::faith_mls_update_group(self.raw.as_ptr(), &conversation) })
     }
 
     /// Consume the eventfd counter before draining next_event(). Reading does not
