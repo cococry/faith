@@ -11,9 +11,9 @@ static const char    kem_suite[] = "KEM\000\040";
 static const char    hpke_suite[] = "HPKE\000\040\000\001\000\001";
 static const uint8_t empty_salt[FAITH_MLS_KEY_SIZE];
 
-static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out,
-                                                 const char         *label,
-                                                 faith_mls_span_t    content);
+static faith_status_code_t _mls_crypto_encode_label(faith_mls_buffer_t *out,
+                                                    const char         *label,
+                                                    faith_mls_span_t    content);
 static faith_status_code_t _mls_crypto_dh(const uint8_t *secret,
                                           const uint8_t *public_key,
                                           uint8_t out[FAITH_MLS_KEY_SIZE]);
@@ -31,9 +31,9 @@ _mls_crypto_hpke(bool seal, const uint8_t *secret, const uint8_t *peer,
                  const char *label, faith_mls_span_t context,
                  faith_mls_span_t input, uint8_t *out, size_t cap);
 
-static faith_status_code_t _mls_crypto_mls_label(faith_mls_buffer_t *out,
-                                                 const char         *label,
-                                                 faith_mls_span_t    content) {
+static faith_status_code_t _mls_crypto_encode_label(faith_mls_buffer_t *out,
+                                                    const char         *label,
+                                                    faith_mls_span_t    content) {
   char      full[64];
   const int len = snprintf(full, sizeof(full), "MLS 1.0 %s", label);
 
@@ -138,7 +138,7 @@ _mls_crypto_hpke(bool seal, const uint8_t *secret, const uint8_t *peer,
       kem_suite, sizeof(kem_suite) - 1, prk, "shared_secret",
       ((faith_mls_span_t){kem_context, sizeof(kem_context)}), shared,
       sizeof(shared)));
-  _FH_CHECK_DEFER(_mls_crypto_mls_label(&info, label, context));
+  _FH_CHECK_DEFER(_mls_crypto_encode_label(&info, label, context));
   _FH_CHECK_DEFER(_mls_crypto_hpke_extract(hpke_suite, sizeof(hpke_suite) - 1,
                                            empty_salt, "psk_id_hash", empty,
                                            schedule_context + 1));
@@ -225,7 +225,7 @@ faith_status_code_t faith_mls_derive(const uint8_t    key[FAITH_MLS_KEY_SIZE],
   uint8_t           *bytes = input.data;
   const uint8_t      block = 1;
   FAITH_ENCODE_U16_BE_RETURN(bytes, sizeof(input.data), input.size, size);
-  _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, context));
+  _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, context));
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, &block, 1);
 
   uint8_t             result[FAITH_MLS_KEY_SIZE];
@@ -244,7 +244,7 @@ faith_mls_sign(const uint8_t secret[FAITH_MLS_KEY_SIZE], const char *label,
                faith_mls_span_t content,
                uint8_t          signature[FAITH_ED25519_SIGNATURE_SIZE]) {
   faith_mls_buffer_t input = {.size = 0};
-  _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, content));
+  _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, content));
 
   EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, secret,
                                                FAITH_MLS_KEY_SIZE);
@@ -262,7 +262,7 @@ faith_mls_verify(const uint8_t key[FAITH_MLS_KEY_SIZE], const char *label,
                  faith_mls_span_t content,
                  const uint8_t    signature[FAITH_ED25519_SIGNATURE_SIZE]) {
   faith_mls_buffer_t input = {.size = 0};
-  _FH_CHECK_RETURN(_mls_crypto_mls_label(&input, label, content));
+  _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, content));
 
   return faith_verify_signature_raw_pubkey(
       key, input.data, input.size, signature, FAITH_ED25519_SIGNATURE_SIZE);
