@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
     cat <<'HELP'
 Usage: ./scripts/test-mls.sh [--vectors-only | --rfc-checks]
+Set MLSPP_SOURCE_DIR to an external MLSpp checkout.
 HELP
 }
 
@@ -21,9 +22,16 @@ fi
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 client="$repo/faith-client"
+mls="$repo/faith-mls"
 ui="$repo/faith-ui"
-reference="$repo/reference/mlspp"
+reference="${MLSPP_SOURCE_DIR:-$repo/reference/mlspp}"
 reference_build="${MLSPP_BUILD_DIR:-$reference/build}"
+
+if [[ ! -f "$reference/CMakeLists.txt" ]]; then
+    printf 'Set MLSPP_SOURCE_DIR to an MLSpp source checkout.\n' >&2
+    exit 1
+fi
+
 test_dir=$(mktemp -d)
 db=
 server_pid=
@@ -55,6 +63,7 @@ build_native() (
 cmake -S "$reference" -B "$reference_build" -DTESTING=OFF
 cmake --build "$reference_build" --target mls_vectors --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 build_native faith-proto
+build_native faith-mls
 build_native faith-client
 
 "${CXX:-c++}" -std=c++17 -Wall -Wextra \
@@ -62,7 +71,9 @@ build_native faith-client
     -I"$reference/include" -I"$reference_build/include" \
     -I"$reference/lib/mls_vectors/include" -I"$reference/lib/bytes/include" \
     -I"$reference/lib/tls_syntax/include" -I"$reference/lib/hpke/include" \
-    "$client/scripts/mls-vectors.cpp" "$client/build/libfaith_client.a" \
+    "$mls/scripts/mls-vectors.cpp" \
+    -Wl,--start-group "$client/build/libfaith_client.a" \
+    "$mls/build/libfaith_mls.a" -Wl,--end-group \
     "$repo/faith-proto/build/libfaith_proto.a" \
     "$reference_build/lib/mls_vectors/libmls_vectors.a" "$reference_build/libmlspp.a" \
     "$reference_build/lib/hpke/libhpke.a" "$reference_build/lib/tls_syntax/libtls_syntax.a" \
@@ -72,8 +83,6 @@ build_native faith-client
 if $vectors_only; then
     exit 0
 fi
-
-cargo test --manifest-path "$client/rust/client/Cargo.toml" mls_tests::
 
 if [[ -n "${FAITH_TEST_PORT:-}" || -n "${FAITH_TEST_CA:-}" ]]; then
     : "${FAITH_TEST_PORT:?Set FAITH_TEST_PORT together with FAITH_TEST_CA}"

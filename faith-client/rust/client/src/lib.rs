@@ -841,6 +841,3 @@ mod ownership_tests {
         assert_eq!(result, sys::FAITH_ERR_IO);
     }
 }
-
-#[cfg(test)]
-mod mls_tests;

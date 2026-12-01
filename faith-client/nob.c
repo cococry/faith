@@ -15,6 +15,9 @@
 #define OBJECT_FOLDER  BUILD_FOLDER "obj/"
 #define OUTPUT_LIBRARY BUILD_FOLDER "libfaith_client.a"
 
+#define FAITH_MLS_ROOT    "../faith-mls/"
+#define FAITH_MLS_LIBRARY FAITH_MLS_ROOT "build/libfaith_mls.a"
+
 #define FAITH_PROTO_ROOT    "../faith-proto/"
 #define FAITH_PROTO_INCLUDE FAITH_PROTO_ROOT "include"
 #define FAITH_PROTO_LIBRARY FAITH_PROTO_ROOT "build/libfaith_proto.a"
@@ -99,21 +102,8 @@ bool command_loc(const char *file, int line, const char *arg,
   return commands->picked;
 }
 
-static const char *faith_client_sources[] = {
-    "src/client.c",    "src/mls.c",         "src/mls_crypto.c",
-    "src/mls_epoch.c", "src/mls_group.c",   "src/mls_session.c",
-    "src/mls_path.c",  "src/mls_private.c", "src/mls_proposal.c",
-    "src/mls_tree.c",  "src/mls_welcome.c", "src/mls_wire.c",
-};
-
-static const char *faith_client_objects[] = {
-    OBJECT_FOLDER "client.o",       OBJECT_FOLDER "mls.o",
-    OBJECT_FOLDER "mls_crypto.o",   OBJECT_FOLDER "mls_epoch.o",
-    OBJECT_FOLDER "mls_group.o",    OBJECT_FOLDER "mls_session.o",
-    OBJECT_FOLDER "mls_path.o",     OBJECT_FOLDER "mls_private.o",
-    OBJECT_FOLDER "mls_proposal.o", OBJECT_FOLDER "mls_tree.o",
-    OBJECT_FOLDER "mls_welcome.o",  OBJECT_FOLDER "mls_wire.o",
-};
+static const char *faith_client_sources[] = {"src/client.c"};
+static const char *faith_client_objects[] = {OBJECT_FOLDER "client.o"};
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
                                       const char *object);
@@ -131,7 +121,8 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 #endif
 
   nob_cmd_append(&cmd, "-Iinclude", "-I../third_party/",
-                 "-I" FAITH_PROTO_INCLUDE, "-c", source, "-o", object);
+                 "-I" FAITH_PROTO_INCLUDE, "-I" FAITH_MLS_ROOT "src",
+                 "-c", source, "-o", object);
 
   if (!nob_cmd_run(&cmd, .async = procs, .max_procs = 0)) {
     nob_cmd_free(cmd);
@@ -182,6 +173,11 @@ bool build(void) {
 
   if (!nob_file_exists(FAITH_PROTO_LIBRARY)) {
     nob_log(ERROR, "Required library is missing: %s", FAITH_PROTO_LIBRARY);
+    goto cleanup;
+  }
+
+  if (!nob_file_exists(FAITH_MLS_LIBRARY)) {
+    nob_log(ERROR, "Required library is missing: %s", FAITH_MLS_LIBRARY);
     goto cleanup;
   }
 

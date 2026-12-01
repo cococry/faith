@@ -87,6 +87,15 @@ cd faith-ui
 cargo run
 ```
 
+For native builds, run `./scripts/build.sh` from the project root.
+Native programs link `libfaith_client.a` and `libfaith_mls.a` in the same
+linker group, followed by `libfaith_proto.a`.
+Run the MLS interoperability vectors with an external MLSpp checkout.
+
+```console
+MLSPP_SOURCE_DIR=/path/to/mlspp ./faith-mls/scripts/test-mls.sh --vectors-only
+```
+
 ## Contributing to faith 
 
 See the [contribution manual](https://github.com/cococry/faith/blob/main/CONTRIBUTING.md).

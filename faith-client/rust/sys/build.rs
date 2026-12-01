@@ -18,10 +18,12 @@ fn main() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest.join("../../..").canonicalize().unwrap();
     let client = root.join("faith-client");
+    let mls = root.join("faith-mls");
     let proto = root.join("faith-proto");
     for path in [
         client.join("src"),
         client.join("include"),
+        mls.join("src"),
         proto.join("src"),
         proto.join("include"),
     ] {
@@ -34,20 +36,23 @@ fn main() {
         .include(proto.join("include"))
         .include(proto.join("include/faith-proto"))
         .include(root.join("third_party"))
-        .file(client.join("src/client.c"))
-        .file(client.join("src/mls.c"))
-        .file(client.join("src/mls_crypto.c"))
-        .file(client.join("src/mls_epoch.c"))
-        .file(client.join("src/mls_group.c"))
-        .file(client.join("src/mls_session.c"))
-        .file(client.join("src/mls_path.c"))
-        .file(client.join("src/mls_private.c"))
-        .file(client.join("src/mls_proposal.c"))
-        .file(client.join("src/mls_tree.c"))
-        .file(client.join("src/mls_welcome.c"))
-        .file(client.join("src/mls_wire.c"))
+        .include(mls.join("src"))
         .flag_if_supported("-std=gnu11")
         .flag_if_supported("-Wno-unused-function");
+    let mut mls_build = native.clone();
+    mls_build
+        .file(mls.join("src/mls.c"))
+        .file(mls.join("src/mls_crypto.c"))
+        .file(mls.join("src/mls_epoch.c"))
+        .file(mls.join("src/mls_group.c"))
+        .file(mls.join("src/mls_session.c"))
+        .file(mls.join("src/mls_path.c"))
+        .file(mls.join("src/mls_private.c"))
+        .file(mls.join("src/mls_proposal.c"))
+        .file(mls.join("src/mls_tree.c"))
+        .file(mls.join("src/mls_welcome.c"))
+        .file(mls.join("src/mls_wire.c"));
+    native.file(client.join("src/client.c"));
     for dir in [proto.join("src/codec"), proto.join("src/core")] {
         let mut sources: Vec<_> = fs::read_dir(dir)
             .unwrap()
@@ -58,6 +63,7 @@ fn main() {
         native.files(sources);
     }
     native.compile("faith_client");
+    mls_build.compile("faith_mls");
     for lib in ["ssl", "crypto", "pthread"] {
         println!("cargo:rustc-link-lib={lib}");
     }

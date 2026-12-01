@@ -29,4 +29,5 @@ build_project faith-server
 cd faith-server
 ./nob chain
 cd ..
+build_project faith-mls || exit 1
 build_project faith-client
