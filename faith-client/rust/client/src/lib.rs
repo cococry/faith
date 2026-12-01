@@ -16,6 +16,7 @@ use std::{
 };
 
 pub const GROUP_PACKET_EVENT: u32 = sys::FAITH_EVENT_GROUP_PACKET;
+pub const AUTHENTICATED_CHAT_EVENT: u32 = sys::FAITH_CLIENT_AUTHENTICATED_CHAT_EVENT;
 
 pub const MLS_REQUEST_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_MLS as u8;
 pub const USERNAME_REQUIRED_FLAG: u8 = sys::FAITH_CONVERSATION_REQUEST_FORCE as u8;
@@ -111,6 +112,12 @@ impl fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+impl Error {
+    /// Returns whether delivery is waiting for the conversation to become writable.
+    pub fn is_delivery_pending(&self) -> bool {
+        *self == Self::Native(sys::FAITH_ERR_INCOMPLETE)
+    }
+}
 pub type Result<T> = std::result::Result<T, Error>;
 fn status(s: sys::faith_status_code_t) -> Result<()> {
     if s == sys::FAITH_OK {
@@ -209,9 +216,9 @@ pub struct StoredEvent<'a> {
 }
 
 impl StoredEvent<'_> {
-    /// Decode a group event and its server timestamp. Legacy events have no timestamp.
+    /// Decode a delivered group packet and its timestamp, if present.
     pub fn group(&self) -> Result<(Id, GroupPacket, Option<i64>)> {
-        if self.kind != GROUP_PACKET_EVENT {
+        if !matches!(self.kind, GROUP_PACKET_EVENT | AUTHENTICATED_CHAT_EVENT) {
             return Err(Error::Invalid("expected a group event"));
         }
 
@@ -294,6 +301,38 @@ pub struct Config {
     pub store: Option<Arc<dyn EventStore>>,
 }
 
+/// Direction of an MLS application frame at the transport boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MlsCiphertextDirection {
+    Sent,
+    Received,
+}
+
+/// Observes the serialized MLS PrivateMessage on the sending or reader thread.
+pub type MlsCiphertextObserver = fn(MlsCiphertextDirection, Id, &[u8]);
+
+unsafe extern "C" fn observe_mls_ciphertext(
+    context: *mut c_void,
+    outbound: bool,
+    conversation: *const sys::faith_conversation_id_t,
+    data: *const u8,
+    size: usize,
+) {
+    if context.is_null() || conversation.is_null() || data.is_null() {
+        return;
+    }
+
+    let observer = unsafe { *context.cast::<MlsCiphertextObserver>() };
+    let conversation = Id(unsafe { (*conversation).bytes });
+    let data = unsafe { std::slice::from_raw_parts(data, size) };
+    let direction = if outbound {
+        MlsCiphertextDirection::Sent
+    } else {
+        MlsCiphertextDirection::Received
+    };
+    let _ = std::panic::catch_unwind(|| observer(direction, conversation, data));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventKind {
     None,
@@ -313,6 +352,7 @@ pub enum EventKind {
     CommandResult,
     CommandFailed,
     ConversationReady,
+    ConversationWritable,
     GroupReceived,
     ConversationRequest,
     ConversationResponse,
@@ -333,7 +373,7 @@ pub struct Event {
 
 impl Event {
     /// Returns the disclosure requirement for a conversation request.
-    /// For a forced request, the inviter's username is in `message`.
+    /// For a legacy forced request, the inviter's username is in `message`.
     pub fn conversation_requires_username(&self) -> Option<bool> {
         (self.kind == EventKind::ConversationRequest)
             .then_some(self.value1 & u64::from(USERNAME_REQUIRED_FLAG) != 0)
@@ -401,7 +441,8 @@ impl Event {
 pub struct Client {
     raw: NonNull<sys::faith_client_t>,
     _store: Option<Box<StoreContext>>,
-    // Keep native API use on its owner thread; callbacks receive only EventStore.
+    _mls_ciphertext: Option<Box<MlsCiphertextObserver>>,
+    // Keep native API use on its owner thread.
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -418,6 +459,16 @@ impl Client {
         config: Config,
         username: Option<&str>,
         enable_mls: bool,
+    ) -> Result<Self> {
+        Self::new_with_mls_observer(config, username, enable_mls, None)
+    }
+
+    /// Creates a client with an optional observer for encrypted application traffic.
+    pub fn new_with_mls_observer(
+        config: Config,
+        username: Option<&str>,
+        enable_mls: bool,
+        observer: Option<MlsCiphertextObserver>,
     ) -> Result<Self> {
         static INIT: OnceLock<sys::faith_status_code_t> = OnceLock::new();
         status(*INIT.get_or_init(|| unsafe { sys::faith_client_init_global(0) }))?;
@@ -447,6 +498,7 @@ impl Client {
         }
         let identity = string(config.identity_path.as_os_str().as_bytes())?;
         let mut store = config.store.map(|s| Box::new(StoreContext(s)));
+        let mut observer = observer.map(Box::new);
         let raw_config = sys::faith_client_config_t {
             host: host.as_ptr(),
             username: username.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -461,6 +513,12 @@ impl Client {
                 (&mut **s as *mut StoreContext).cast()
             }),
             enable_mls,
+            mls_ciphertext: observer
+                .as_ref()
+                .map(|_| observe_mls_ciphertext as unsafe extern "C" fn(_, _, _, _, _)),
+            mls_ciphertext_context: observer.as_mut().map_or(std::ptr::null_mut(), |f| {
+                (&mut **f as *mut MlsCiphertextObserver).cast()
+            }),
             ..Default::default()
         };
         let raw = NonNull::new(unsafe { sys::faith_client_create(&raw_config) })
@@ -468,7 +526,24 @@ impl Client {
         Ok(Self {
             raw,
             _store: store,
+            _mls_ciphertext: observer,
             _thread: PhantomData,
+        })
+    }
+
+    /// Sets the local username used when the user chooses to share it.
+    pub fn set_disclosure_username(&self, username: Option<&str>) -> Result<()> {
+        let username = username
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| Error::Invalid("username contains NUL"))?;
+        status(unsafe {
+            sys::faith_client_set_disclosure_username(
+                self.raw.as_ptr(),
+                username
+                    .as_ref()
+                    .map_or(std::ptr::null(), |name| name.as_ptr()),
+            )
         })
     }
 
@@ -624,6 +699,7 @@ impl Client {
             sys::FAITH_EVENT_COMMAND_RESULT => EventKind::CommandResult,
             sys::FAITH_EVENT_COMMAND_FAILED => EventKind::CommandFailed,
             sys::FAITH_EVENT_CONVERSATION_READY => EventKind::ConversationReady,
+            sys::FAITH_EVENT_CONVERSATION_WRITABLE => EventKind::ConversationWritable,
             sys::FAITH_EVENT_GROUP_RECEIVED => EventKind::GroupReceived,
             sys::FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED => EventKind::ConversationRequest,
             sys::FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED => EventKind::ConversationResponse,
