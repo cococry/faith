@@ -5,6 +5,16 @@
 #include <openssl/evp.h>
 #include <string.h>
 
+typedef struct {
+  faith_mls_keypackage_t package;
+  size_t                 leaf_start;
+  size_t                 leaf_tbs_end;
+  size_t                 package_tbs_end;
+} faith_mls_keypackage_fields_t;
+
+static faith_status_code_t _mls_label_prefix(uint8_t *out, size_t cap,
+                                             size_t *offset, const char *label,
+                                             size_t size);
 static faith_status_code_t
 _mls_ref_hash(const char *label, const uint8_t *data, size_t size,
               uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
@@ -25,28 +35,47 @@ static faith_status_code_t _mls_welcome(const uint8_t *data, size_t size,
 static faith_status_code_t _mls_update_path(const uint8_t *data, size_t size,
                                             size_t               *offset,
                                             faith_mls_delivery_t *out);
+static bool _mls_capability(const uint8_t *list, size_t size, uint16_t wanted);
+static faith_status_code_t _mls_extensions(const uint8_t *data, size_t size,
+                                            const uint8_t *capabilities,
+                                            size_t capabilities_size);
+static faith_status_code_t _mls_keypackage_body(
+    const uint8_t *data, size_t size, size_t *offset,
+    faith_mls_keypackage_fields_t *fields);
+static faith_status_code_t _mls_keypackage_envelope(
+    const uint8_t *data, size_t size, faith_mls_keypackage_fields_t *fields);
+static faith_status_code_t _mls_keypackage_sign_input(
+    const uint8_t *data, size_t size, bool leaf, uint8_t *out, size_t cap,
+    size_t *out_size);
 static faith_status_code_t
 _mls_check_hpke_keys(const faith_mls_keypackage_t *kp);
+
+static faith_status_code_t _mls_label_prefix(uint8_t *out, size_t cap,
+                                             size_t *offset, const char *label,
+                                             size_t size) {
+  const uint8_t label_size = strlen(label);
+  FAITH_APPEND_RETURN(out, cap, *offset, &label_size, 1);
+  FAITH_APPEND_RETURN(out, cap, *offset, label, label_size);
+
+  if (size < 64) {
+    const uint8_t short_size = size;
+    FAITH_APPEND_RETURN(out, cap, *offset, &short_size, 1);
+  } else if (size < 16384) {
+    FAITH_ENCODE_U16_BE_RETURN(out, cap, *offset, 0x4000 | size);
+  } else {
+    return FAITH_ERR_OVERFLOW;
+  }
+
+  return FAITH_OK;
+}
 
 static faith_status_code_t
 _mls_ref_hash(const char *label, const uint8_t *data, size_t size,
               uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
-  uint8_t       prefix[64];
-  uint8_t      *encoded_prefix = prefix;
-  size_t        offset = 0;
-  const uint8_t label_size = strlen(label);
-
-  FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, &label_size, 1);
-  FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, label,
-                      label_size);
-
-  if (size < 64) {
-    const uint8_t short_size = size;
-    FAITH_APPEND_RETURN(encoded_prefix, sizeof(prefix), offset, &short_size, 1);
-  } else {
-    FAITH_ENCODE_U16_BE_RETURN(encoded_prefix, sizeof(prefix), offset,
-                               0x4000 | size);
-  }
+  uint8_t prefix[64];
+  size_t  offset = 0;
+  _FH_CHECK_RETURN(_mls_label_prefix(prefix, sizeof(prefix), &offset, label,
+                                     size));
 
   EVP_MD_CTX  *ctx = EVP_MD_CTX_new();
   unsigned int digest_size = 0;
@@ -154,17 +183,12 @@ static faith_status_code_t _mls_change(const uint8_t *data, size_t size,
   if (proposal_type != 1)
     return FAITH_ERR_INVALID;
 
-  uint8_t  envelope[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
-  uint8_t *encoded = envelope;
-  size_t   header = 0;
-  FAITH_ENCODE_U16_BE_RETURN(encoded, sizeof(envelope), header,
-                             FAITH_MLS_VERSION);
-  FAITH_ENCODE_U16_BE_RETURN(encoded, sizeof(envelope), header, 5);
-  FAITH_DECODE_RETURN(data, size, *offset, envelope + header,
-                      sizeof(envelope) - header);
+  const size_t start = *offset;
+  _FH_CHECK_RETURN(faith_mls_keypackage_body_end(data, size, offset));
   out->kind = FAITH_MLS_ADD;
 
-  return faith_mls_keypackage_reference(envelope, sizeof(envelope), out->ref);
+  return _mls_ref_hash("MLS 1.0 KeyPackage Reference", data + start,
+                       *offset - start, out->ref);
 }
 
 static faith_status_code_t _mls_welcome(const uint8_t *data, size_t size,
@@ -234,6 +258,151 @@ static faith_status_code_t _mls_update_path(const uint8_t *data, size_t size,
   return FAITH_OK;
 }
 
+static bool _mls_capability(const uint8_t *list, size_t size, uint16_t wanted) {
+  for (size_t pos = 0; pos < size; pos += sizeof(uint16_t))
+    if (faith_read_u16_be(list + pos) == wanted)
+      return true;
+
+  return false;
+}
+
+static faith_status_code_t _mls_extensions(const uint8_t *data, size_t size,
+                                            const uint8_t *capabilities,
+                                            size_t capabilities_size) {
+  uint64_t seen[1024] = {0};
+  for (size_t pos = 0; pos < size;) {
+    uint16_t type;
+    FAITH_DECODE_U16_BE_RETURN(data, size, pos, type);
+    _FH_CHECK_RETURN(_mls_field(data, size, &pos, SIZE_MAX));
+
+    uint64_t bit = UINT64_C(1) << (type % 64);
+    if ((seen[type / 64] & bit) ||
+        (type > 5 && capabilities &&
+         !_mls_capability(capabilities, capabilities_size, type)))
+      return FAITH_ERR_INVALID;
+
+    seen[type / 64] |= bit;
+  }
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_keypackage_body(
+    const uint8_t *data, size_t size, size_t *offset,
+    faith_mls_keypackage_fields_t *fields) {
+  size_t                 pos = *offset, start = pos;
+  faith_mls_keypackage_t *kp = &fields->package;
+  uint16_t               version, suite, credential;
+  FAITH_DECODE_U16_BE_RETURN(data, size, pos, version);
+  FAITH_DECODE_U16_BE_RETURN(data, size, pos, suite);
+  if (version != FAITH_MLS_VERSION || suite != FAITH_MLS_CIPHER_SUITE)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  uint8_t *keys[] = {kp->init_key, kp->encryption_key, kp->signature_key};
+  for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+    const uint8_t *key;
+    size_t         length;
+    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, key, length);
+    if (length != FAITH_MLS_KEY_SIZE)
+      return FAITH_ERR_BAD_ENVELOPE;
+
+    memcpy(keys[i], key, length);
+    if (i == 0)
+      fields->leaf_start = pos;
+  }
+
+  FAITH_DECODE_U16_BE_RETURN(data, size, pos, credential);
+  const uint8_t *identity;
+  size_t         length;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, identity, length);
+  if (credential != 1 || length != FAITH_AUTH_ID_SIZE + FAITH_DEVICE_ID_SIZE)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  memcpy(kp->auth_id.bytes, identity, FAITH_AUTH_ID_SIZE);
+  memcpy(kp->device_id.bytes, identity + FAITH_AUTH_ID_SIZE,
+         FAITH_DEVICE_ID_SIZE);
+
+  const uint8_t *capabilities[5];
+  size_t         lengths[5];
+  for (size_t i = 0; i < 5; i++) {
+    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, capabilities[i], lengths[i]);
+    if (lengths[i] % sizeof(uint16_t))
+      return FAITH_ERR_BAD_ENVELOPE;
+  }
+
+  if (!_mls_capability(capabilities[0], lengths[0], version) ||
+      !_mls_capability(capabilities[1], lengths[1], suite) ||
+      !_mls_capability(capabilities[4], lengths[4], credential))
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  uint8_t source;
+  FAITH_DECODE_RETURN(data, size, pos, &source, 1);
+  if (source != 1)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  FAITH_DECODE_U64_BE_RETURN(data, size, pos, kp->not_before);
+  FAITH_DECODE_U64_BE_RETURN(data, size, pos, kp->not_after);
+  if (kp->not_before >= kp->not_after)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  const uint8_t *extensions, *sig;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, extensions, length);
+  _FH_CHECK_RETURN(faith_mls_extensions_validate(extensions, length,
+                                                  capabilities[2], lengths[2]));
+
+  fields->leaf_tbs_end = pos;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, sig, length);
+  if (length != FAITH_ED25519_SIGNATURE_SIZE ||
+      pos - fields->leaf_start > FAITH_MLS_LEAF_MAX_SIZE)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  memcpy(kp->leaf_signature, sig, length);
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, extensions, length);
+  _FH_CHECK_RETURN(faith_mls_extensions_validate(extensions, length, NULL, 0));
+  fields->package_tbs_end = pos;
+  FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, sig, length);
+  if (length != FAITH_ED25519_SIGNATURE_SIZE ||
+      pos - start > FAITH_MLS_KEYPACKAGE_MAX_SIZE - 4)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  memcpy(kp->signature, sig, length);
+  *offset = pos;
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_keypackage_envelope(
+    const uint8_t *data, size_t size, faith_mls_keypackage_fields_t *fields) {
+  if (!data)
+    return FAITH_ERR_INVALID;
+
+  if (size < FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE ||
+      size > FAITH_MLS_KEYPACKAGE_MAX_SIZE)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  size_t   pos = 0;
+  uint16_t version, format;
+  FAITH_DECODE_U16_BE_RETURN(data, size, pos, version);
+  FAITH_DECODE_U16_BE_RETURN(data, size, pos, format);
+  if (version != FAITH_MLS_VERSION || format != 5 ||
+      _mls_keypackage_body(data, size, &pos, fields) != FAITH_OK || pos != size)
+    return FAITH_ERR_BAD_ENVELOPE;
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t _mls_keypackage_sign_input(
+    const uint8_t *data, size_t size, bool leaf, uint8_t *out, size_t cap,
+    size_t *out_size) {
+  const char *label = leaf ? "MLS 1.0 LeafNodeTBS" : "MLS 1.0 KeyPackageTBS";
+  size_t      offset = 0;
+  _FH_CHECK_RETURN(_mls_label_prefix(out, cap, &offset, label, size));
+  FAITH_APPEND_RETURN(out, cap, offset, data, size);
+  *out_size = offset;
+
+  return FAITH_OK;
+}
+
 static faith_status_code_t
 _mls_check_hpke_keys(const faith_mls_keypackage_t *kp) {
   EVP_PKEY_CTX       *generator = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
@@ -277,6 +446,17 @@ cleanup:
 /* ======================== */
 /* ====== PUBLIC API ====== */
 /* ======================== */
+
+faith_status_code_t faith_mls_extensions_validate(
+    const uint8_t *data, size_t size, const uint8_t *capabilities,
+    size_t capabilities_size) {
+  if (capabilities_size % sizeof(uint16_t) ||
+      (capabilities_size && !capabilities))
+    return FAITH_ERR_INVALID;
+
+  return size ? _mls_extensions(data, size, capabilities, capabilities_size)
+              : FAITH_OK;
+}
 
 faith_status_code_t
 faith_mls_message_wrapper_encode(uint8_t *out, size_t cap,
@@ -547,34 +727,24 @@ faith_mls_keypackage_encode(uint8_t *out, size_t cap, size_t *out_size,
 faith_status_code_t faith_mls_keypackage_decode(const uint8_t          *data,
                                                 size_t                  size,
                                                 faith_mls_keypackage_t *out) {
-  if (!data || !out)
+  if (!out)
     return FAITH_ERR_INVALID;
 
-  if (size != FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE)
-    return FAITH_ERR_BAD_ENVELOPE;
-
-  faith_mls_keypackage_t kp = {0};
-  memcpy(kp.init_key, data + 9, 32);
-  memcpy(kp.encryption_key, data + 42, 32);
-  memcpy(kp.signature_key, data + 75, 32);
-  memcpy(kp.auth_id.bytes, data + 110, FAITH_AUTH_ID_SIZE);
-  memcpy(kp.device_id.bytes, data + 126, FAITH_DEVICE_ID_SIZE);
-  kp.not_before = faith_read_u64_be(data + 154);
-  kp.not_after = faith_read_u64_be(data + 162);
-  memcpy(kp.leaf_signature, data + 173, 64);
-  memcpy(kp.signature, data + 240, 64);
-
-  uint8_t canonical[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
-  size_t  canonical_size = 0;
-
-  if (faith_mls_keypackage_encode(canonical, sizeof(canonical), &canonical_size,
-                                  &kp) != FAITH_OK ||
-      memcmp(canonical, data, size))
-    return FAITH_ERR_BAD_ENVELOPE;
-
-  *out = kp;
+  faith_mls_keypackage_fields_t fields = {0};
+  _FH_CHECK_RETURN(_mls_keypackage_envelope(data, size, &fields));
+  *out = fields.package;
 
   return FAITH_OK;
+}
+
+faith_status_code_t faith_mls_keypackage_body_end(const uint8_t *data,
+                                                  size_t size, size_t *offset) {
+  if (!data || !offset)
+    return FAITH_ERR_INVALID;
+
+  faith_mls_keypackage_fields_t fields;
+
+  return _mls_keypackage_body(data, size, offset, &fields);
 }
 
 faith_status_code_t
@@ -593,22 +763,8 @@ faith_mls_keypackage_sign_content(const faith_mls_keypackage_t *kp, bool leaf,
   _FH_CHECK_RETURN(faith_mls_keypackage_encode(envelope, sizeof(envelope),
                                                &envelope_size, kp));
 
-  const char   *label = leaf ? "MLS 1.0 LeafNodeTBS" : "MLS 1.0 KeyPackageTBS";
-  const size_t  label_size = strlen(label);
-  const size_t  content_size = leaf ? 130 : 234;
-  size_t        offset = 0;
-  uint8_t       length = (uint8_t)label_size;
-  const uint8_t content_length[] = {0x40 | (uint8_t)(content_size >> 8),
-                                    (uint8_t)content_size};
-
-  FAITH_APPEND_RETURN(out, cap, offset, &length, 1);
-  FAITH_APPEND_RETURN(out, cap, offset, label, label_size);
-  FAITH_APPEND_RETURN(out, cap, offset, content_length, sizeof(content_length));
-  FAITH_APPEND_RETURN(out, cap, offset, envelope + (leaf ? 41 : 4),
-                      content_size);
-  *out_size = offset;
-
-  return FAITH_OK;
+  return _mls_keypackage_sign_input(envelope + (leaf ? 41 : 4),
+                                    leaf ? 130 : 234, leaf, out, cap, out_size);
 }
 
 faith_status_code_t faith_mls_keypackage_verify(
@@ -617,42 +773,38 @@ faith_status_code_t faith_mls_keypackage_verify(
   if (!expected_auth || !expected_device)
     return FAITH_ERR_INVALID;
 
-  faith_mls_keypackage_t kp;
-  faith_status_code_t    rc = faith_mls_keypackage_decode(data, size, &kp);
+  faith_mls_keypackage_fields_t fields;
+  _FH_CHECK_RETURN(_mls_keypackage_envelope(data, size, &fields));
+  const faith_mls_keypackage_t *kp = &fields.package;
 
-  if (rc != FAITH_OK)
-    return rc;
-
-  if (memcmp(kp.auth_id.bytes, expected_auth->bytes, FAITH_AUTH_ID_SIZE) ||
-      memcmp(kp.device_id.bytes, expected_device->bytes, FAITH_DEVICE_ID_SIZE))
+  if (memcmp(kp->auth_id.bytes, expected_auth->bytes, FAITH_AUTH_ID_SIZE) ||
+      memcmp(kp->device_id.bytes, expected_device->bytes, FAITH_DEVICE_ID_SIZE))
     return FAITH_ERR_UNAUTHORIZED;
 
-  if (now < kp.not_before || now > kp.not_after)
+  if (now < kp->not_before || now > kp->not_after)
     return FAITH_ERR_EXPIRED;
 
-  if (!CRYPTO_memcmp(kp.init_key, kp.encryption_key, FAITH_MLS_KEY_SIZE))
+  if (!CRYPTO_memcmp(kp->init_key, kp->encryption_key, FAITH_MLS_KEY_SIZE))
     return FAITH_ERR_INVALID;
 
-  uint8_t content[FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE];
-  size_t  content_size = 0;
-
+  uint8_t content[FAITH_MLS_KEYPACKAGE_MAX_SIZE];
   for (size_t i = 0; i < 2; i++) {
-    rc = faith_mls_keypackage_sign_content(&kp, i == 0, content,
-                                           sizeof(content), &content_size);
+    const bool   leaf = i == 0;
+    const size_t start = leaf ? fields.leaf_start : 4;
+    const size_t end = leaf ? fields.leaf_tbs_end : fields.package_tbs_end;
+    size_t       content_size;
+    _FH_CHECK_RETURN(_mls_keypackage_sign_input(data + start, end - start, leaf,
+                                                content, sizeof(content),
+                                                &content_size));
 
-    if (rc != FAITH_OK)
-      return rc;
-
-    rc = faith_verify_signature_raw_pubkey(
-        kp.signature_key, content, content_size,
-        i == 0 ? kp.leaf_signature : kp.signature,
-        FAITH_ED25519_SIGNATURE_SIZE);
-
-    if (rc != FAITH_OK)
+    if (faith_verify_signature_raw_pubkey(
+            kp->signature_key, content, content_size,
+            leaf ? kp->leaf_signature : kp->signature,
+            FAITH_ED25519_SIGNATURE_SIZE) != FAITH_OK)
       return FAITH_ERR_UNAUTHORIZED;
   }
 
-  return _mls_check_hpke_keys(&kp);
+  return _mls_check_hpke_keys(kp);
 }
 
 faith_status_code_t

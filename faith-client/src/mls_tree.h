@@ -5,7 +5,7 @@
 #define FH_MLS_TREE_LEAVES   FAITH_GROUP_MAX_MEMBERS
 #define FH_MLS_TREE_NODES    (2 * FH_MLS_TREE_LEAVES - 1)
 #define FH_MLS_TREE_DEPTH    5
-#define FH_MLS_LEAF_MAX_SIZE 512
+#define FH_MLS_LEAF_MAX_SIZE FAITH_MLS_LEAF_MAX_SIZE
 #define FH_MLS_TREE_MAX_WIRE_SIZE                                              \
   (FH_MLS_TREE_LEAVES * (FH_MLS_LEAF_MAX_SIZE + 2) +                           \
    (FH_MLS_TREE_LEAVES - 1) *                                                  \
