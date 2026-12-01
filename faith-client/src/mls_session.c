@@ -1388,3 +1388,18 @@ faith_status_code_t _faith_mls_sessions_group_update(
 
   if (!session->active || session->group.local.leaf != 0) {
     pthread_mutex_unlock(&sessions->lock);
+    return FAITH_ERR_UNAUTHORIZED;
+  }
+
+  faith_status_code_t rc =
+      _mls_session_defer_group(session, packet, targets, target_count);
+  if (rc == FAITH_OK)
+    rc = _mls_session_finish_pending_group(sessions, session, client);
+  if (rc == FAITH_OK)
+    rc = _mls_session_save_locked(sessions);
+  if (rc == FAITH_OK)
+    *handled = true;
+
+  pthread_mutex_unlock(&sessions->lock);
+  return rc;
+}
