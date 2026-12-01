@@ -4,11 +4,11 @@
 #define _MODULE_NAME "[reactor]: "
 
 static reactor_events_t
-                _reactor_reactor_event_mask_from_epoll(uint32_t epoll_events);
-static uint32_t _reactor_reactor_event_mask_to_epoll(reactor_events_t events);
+                _reactor_event_mask_from_epoll(uint32_t epoll_events);
+static uint32_t _reactor_event_mask_to_epoll(reactor_events_t events);
 
 static reactor_events_t
-_reactor_reactor_event_mask_from_epoll(uint32_t epoll_events) {
+_reactor_event_mask_from_epoll(uint32_t epoll_events) {
   reactor_events_t events = 0;
 
   if (epoll_events & EPOLLIN)
@@ -26,7 +26,7 @@ _reactor_reactor_event_mask_from_epoll(uint32_t epoll_events) {
   return events;
 }
 
-static uint32_t _reactor_reactor_event_mask_to_epoll(reactor_events_t events) {
+static uint32_t _reactor_event_mask_to_epoll(reactor_events_t events) {
   uint32_t epoll_events = 0;
 
   if (events & REACTOR_READABLE)
@@ -74,7 +74,7 @@ faith_status_code_t reactor_add(reactor_context_t *ctx, reactor_source_t *src) {
 
   struct epoll_event ev = {0};
 
-  ev.events = _reactor_reactor_event_mask_to_epoll(src->interests);
+  ev.events = _reactor_event_mask_to_epoll(src->interests);
   ev.data.ptr = src;
 
   if (epoll_ctl(ctx->fd, EPOLL_CTL_ADD, src->fd, &ev) < 0) {
@@ -99,7 +99,7 @@ faith_status_code_t reactor_modify_interests(reactor_context_t *ctx,
   struct epoll_event ev;
 
   memset(&ev, 0, sizeof(ev));
-  ev.events = _reactor_reactor_event_mask_to_epoll(new_interests);
+  ev.events = _reactor_event_mask_to_epoll(new_interests);
   ev.data.ptr = src;
 
   if (epoll_ctl(ctx->fd, EPOLL_CTL_MOD, src->fd, &ev) < 0) {
@@ -161,7 +161,7 @@ faith_status_code_t reactor_wait(reactor_context_t *ctx, int timeout_ms,
   for (int i = 0; i < n; i++) {
     reactor_source_t *src = events[i].data.ptr;
     o_events[i].events =
-        _reactor_reactor_event_mask_from_epoll(events[i].events);
+        _reactor_event_mask_from_epoll(events[i].events);
     o_events[i].src = src;
   }
 

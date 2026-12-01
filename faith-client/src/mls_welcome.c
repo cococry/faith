@@ -20,9 +20,9 @@ _mls_welcome_entry(const faith_mls_proposal_t *proposal,
                    faith_mls_span_t encrypted_info, const uint8_t *joiner,
                    const uint8_t *path, faith_mls_buffer_t *out);
 static faith_status_code_t
-_mls_welcome_decode_welcome(faith_mls_span_t welcome, const uint8_t *wanted,
-                            faith_mls_span_t *info, const uint8_t **kem,
-                            faith_mls_span_t *ciphertext);
+_mls_welcome_decode(faith_mls_span_t welcome, const uint8_t *wanted,
+                    faith_mls_span_t *info, const uint8_t **kem,
+                    faith_mls_span_t *ciphertext);
 static faith_status_code_t _mls_welcome_decode_secrets(faith_mls_span_t plain,
                                                        const uint8_t  **joiner,
                                                        const uint8_t  **path);
@@ -141,9 +141,9 @@ defer:
 }
 
 static faith_status_code_t
-_mls_welcome_decode_welcome(faith_mls_span_t welcome, const uint8_t *wanted,
-                            faith_mls_span_t *info, const uint8_t **kem,
-                            faith_mls_span_t *ciphertext) {
+_mls_welcome_decode(faith_mls_span_t welcome, const uint8_t *wanted,
+                    faith_mls_span_t *info, const uint8_t **kem,
+                    faith_mls_span_t *ciphertext) {
   if (welcome.size > FAITH_MLS_MESSAGE_WRAPPER_PAYLOAD_SIZE_MAX)
     return FAITH_ERR_OVERFLOW;
 
@@ -425,7 +425,7 @@ faith_status_code_t faith_mls_group_join(const faith_conversation_id_t *id,
   faith_mls_span_t encrypted, entry;
   const uint8_t   *kem = NULL;
   _FH_CHECK_RETURN(
-      _mls_welcome_decode_welcome(welcome, ref, &encrypted, &kem, &entry));
+      _mls_welcome_decode(welcome, ref, &encrypted, &kem, &entry));
 
   uint8_t             plain[2 * (1 + FAITH_MLS_KEY_SIZE) + 2];
   uint8_t             secret[FAITH_MLS_KEY_SIZE];
