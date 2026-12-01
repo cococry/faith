@@ -1152,6 +1152,314 @@ void check_secret_tree(mls::CipherSuite suite) {
             << " MLSpp application ratchet keys and nonces matched\n";
 }
 
+void check_rejected_welcomes(const faith_conversation_id_t &id,
+                             const faith_auth_id_t         &inviter,
+                             const faith_mls_join_key_t    &key,
+                             const faith_mls_buffer_t      &wire) {
+  faith_mls_group_t output{};
+  output.epoch = UINT64_MAX;
+  for (size_t size = 0; size < wire.size; size++) {
+    require(faith_mls_group_join(&id, &inviter, &key, {wire.data, size},
+                                 &output) != FAITH_OK &&
+                output.epoch == UINT64_MAX,
+            "RFC 9420 @12.4.3.1 rejects a truncated Welcome without installing "
+            "group state");
+  }
+
+  auto malformed = wire;
+  malformed.data[malformed.size - 1] ^= 1;
+  require(faith_mls_group_join(&id, &inviter, &key, wire_buffer(malformed),
+                               &output) == FAITH_ERR_CRYPTO &&
+              output.epoch == UINT64_MAX,
+          "RFC 9420 @12.4.3.1 rejects tampered Welcome ciphertext");
+
+  auto wrong_id = id;
+  wrong_id.bytes[0] ^= 1;
+  require(faith_mls_group_join(&wrong_id, &inviter, &key, wire_buffer(wire),
+                               &output) != FAITH_OK,
+          "Welcome group context must match the invited group");
+  auto wrong_inviter = inviter;
+  wrong_inviter.bytes[0] ^= 1;
+  require(faith_mls_group_join(&id, &wrong_inviter, &key, wire_buffer(wire),
+                               &output) == FAITH_ERR_UNAUTHORIZED,
+          "Welcome signer must match the inviter");
+}
+
+void check_rejected_commits(const faith_mls_group_t &sender,
+                            const faith_mls_group_t &recipient, uint64_t now,
+                            const faith_mls_buffer_t &wire) {
+  faith_mls_group_t output{};
+  output.epoch = UINT64_MAX;
+  require(faith_mls_group_apply_commit(&sender, wire_buffer(wire), nullptr, 0,
+                                       nullptr, now,
+                                       &output) == FAITH_ERR_ALREADY_EXISTS,
+          "RFC 9420 @12.4.2 rejects reprocessing the local member's Commit");
+
+  for (size_t size = 0; size < wire.size; size++) {
+    require(faith_mls_group_apply_commit(&recipient, {wire.data, size}, nullptr,
+                                         0, nullptr, now,
+                                         &output) != FAITH_OK &&
+                output.epoch == UINT64_MAX,
+            "RFC 9420 @12.4.2 rejects a truncated Commit without advancing the "
+            "epoch");
+  }
+
+  // Decode the original authentication fields so we can vary just the
+  // confirmation tag.
+  faith_mls_public_header_t header{};
+  size_t                    pos = 0;
+  require(faith_mls_public_header_decode(wire.data, wire.size, &pos, &header) ==
+              FAITH_OK,
+          "decode Commit header for rejection vectors");
+  const size_t header_size = pos;
+  require(pos + 2 <= wire.size && wire.data[pos] == 0 &&
+              wire.data[pos + 1] == 1,
+          "test Commit includes an empty proposal list and an UpdatePath");
+  pos += 2;
+  faith_mls_update_path_t path{};
+  require(faith_mls_path_decode(wire.data, wire.size, &pos, &path) == FAITH_OK,
+          "decode Commit UpdatePath for rejection vectors");
+  faith_mls_buffer_t context{};
+  require(faith_mls_group_context(&sender, sender.epoch, &context) == FAITH_OK,
+          "encode Commit GroupContext");
+  faith_mls_public_auth_t auth{};
+  const auto              group_context = wire_buffer(context);
+  const auto             *signer =
+      faith_mls_leaf_signature_key(&sender.tree.leaves[header.sender]);
+  require(faith_mls_public_auth_verify(wire.data, wire.size, pos, 3,
+                                       group_context, sender.membership, signer,
+                                       &auth) == FAITH_OK,
+          "decode Commit authentication for rejection vectors");
+  uint8_t tag[FAITH_MLS_KEY_SIZE];
+  std::memcpy(tag, auth.confirmation, sizeof(tag));
+  tag[0] ^= 1;
+  auto malformed = wire;
+  malformed.size = pos;
+  require(faith_mls_public_auth_encode(&malformed, group_context,
+                                       sender.membership, auth.signature,
+                                       tag) == FAITH_OK &&
+              faith_mls_group_apply_commit(&recipient, wire_buffer(malformed),
+                                           nullptr, 0, nullptr, now,
+                                           &output) == FAITH_ERR_CRYPTO &&
+              output.epoch == UINT64_MAX,
+          "RFC 9420 @12.4.2 rejects a bad confirmation tag under a valid "
+          "membership tag");
+
+  const auto body = mls::tls::marshal(mls::Commit{});
+  std::memcpy(malformed.data + header_size, body.data(), body.size());
+  malformed.size = header_size + body.size();
+  uint8_t signature[FAITH_ED25519_SIGNATURE_SIZE];
+  require(faith_mls_public_sign(wire_buffer(malformed), group_context,
+                                sender.signing, signature) == FAITH_OK &&
+              faith_mls_public_auth_encode(&malformed, group_context,
+                                           sender.membership, signature,
+                                           tag) == FAITH_OK &&
+              faith_mls_group_apply_commit(&recipient, wire_buffer(malformed),
+                                           nullptr, 0, nullptr, now,
+                                           &output) == FAITH_ERR_INVALID,
+          "RFC 9420 @12.4.1 requires an UpdatePath for an empty Commit");
+}
+
+void check_group_transitions(mls::CipherSuite suite) {
+  const auto                    now = static_cast<uint64_t>(std::time(nullptr));
+  const faith_conversation_id_t conversation{{1, 2, 3}};
+  const faith_auth_id_t         inviter{{1}};
+  const auto                    owner_key = member_key(1, now);
+  const auto                    bob_key = member_key(2, now);
+  const auto                    chris_key = member_key(3, now);
+  const auto                    doris_key = member_key(4, now);
+  faith_mls_group_t             owner{}, bob{}, chris{}, doris{};
+  require(faith_mls_group_create(&conversation, &owner_key, &owner) == FAITH_OK,
+          "create group");
+
+  const std::array   initial{add_proposal(bob_key, 0),
+                           add_proposal(chris_key, 0)};
+  faith_mls_commit_t commit{};
+  require(faith_mls_group_commit(&owner, initial.data(), initial.size(), 0, now,
+                                 &commit) == FAITH_OK,
+          "initial full Commit");
+  const auto welcome = wire_buffer(commit.welcome);
+  check_rejected_welcomes(conversation, inviter, bob_key, commit.welcome);
+  require(faith_mls_group_join(&conversation, &inviter, &bob_key, welcome,
+                               &bob) == FAITH_OK &&
+              faith_mls_group_join(&conversation, &inviter, &chris_key, welcome,
+                                   &chris) == FAITH_OK,
+          "join encrypted Welcome");
+  require(faith_mls_group_join(&conversation, &inviter, &doris_key, welcome,
+                               &doris) == FAITH_ERR_NOT_FOUND,
+          "uninvited member joined another member's Welcome");
+
+  owner = commit.next;
+  auto ref = reference_join(suite, chris_key, commit.welcome);
+  check_group(owner, ref);
+  check_group(bob, ref);
+  check_group(chris, ref);
+  check_private_messages(owner, bob, ref);
+
+  faith_mls_proposal_t reused{};
+  reused.type = FH_MLS_PROPOSAL_UPDATE;
+  reused.sender = bob.local.leaf;
+  const faith_mls_span_t group_id{conversation.bytes,
+                                  sizeof(conversation.bytes)};
+  require(faith_mls_leaf_update(&bob.tree, bob.local.leaf, group_id,
+                                bob.signing, bob_key.leaf,
+                                &reused.body.update) == FAITH_ERR_INVALID,
+          "RFC 9420 @7.3 refuses to generate an Update with a reused "
+          "encryption key");
+  const auto bob_leaf_index = mls::LeafIndex{bob.local.leaf};
+  const auto bob_leaf = ref.tree().leaf_node(bob_leaf_index);
+  const auto bob_signer = mls::SignaturePrivateKey::parse(
+      suite,
+      std::vector<uint8_t>(bob.signing, bob.signing + sizeof(bob.signing)));
+  reused.body.update = decode_leaf(
+      bob_leaf->for_update(suite, ref.group_context().group_id, bob_leaf_index,
+                           bob_leaf->encryption_key, {}, bob_signer));
+  faith_mls_tree_t            rejected_tree{};
+  faith_mls_proposal_result_t rejected_changes{};
+  require(
+      faith_mls_apply_proposals(&owner.tree, group_id, owner.local.leaf,
+                                &reused, 1, now, &rejected_tree,
+                                &rejected_changes) == FAITH_ERR_INVALID,
+      "RFC 9420 @7.3 rejects an Update that reuses its leaf encryption key");
+
+  faith_mls_buffer_t       proposal{};
+  faith_mls_local_update_t update{};
+  faith_mls_proposal_t     parsed{};
+  require(faith_mls_group_update_proposal(&bob, &proposal, &update) ==
+                  FAITH_OK &&
+              faith_mls_group_read_proposal(&owner, wire_buffer(proposal), now,
+                                            &parsed) == FAITH_OK &&
+              !std::memcmp(update.reference, parsed.reference,
+                           sizeof(update.reference)),
+          "validate a referenced Update");
+  faith_mls_message_wrapper_t proposal_wrapper{
+      .conversation_id = conversation,
+      .message = proposal.data,
+      .message_size = static_cast<faith_body_size_t>(proposal.size)};
+  faith_mls_delivery_t    proposal_delivery{};
+  const faith_auth_id_t   bob_auth{{2}};
+  const faith_device_id_t bob_device{{2, 1}};
+  require(
+      faith_mls_delivery_decode(&proposal_wrapper, FAITH_COMMAND_MLS_PROPOSAL,
+                                &proposal_delivery) == FAITH_OK &&
+          proposal_delivery.count == 1 &&
+          proposal_delivery.changes[0].kind == FAITH_MLS_UPDATE &&
+          proposal_delivery.sender_leaf == 1 && !proposal_delivery.has_path &&
+          !std::memcmp(proposal_delivery.path_auth.bytes, bob_auth.bytes,
+                       sizeof(bob_auth.bytes)) &&
+          !std::memcmp(proposal_delivery.path_device.bytes, bob_device.bytes,
+                       sizeof(bob_device.bytes)),
+      "decode authenticated Update proposal delivery");
+  require(!ref.handle(ref_message(wire_buffer(proposal))),
+          "reference accepted Update proposal");
+
+  const auto seed = mls_vectors::PseudoRandom::Generator(suite, "faith commit")
+                        .secret("member leaf");
+  auto [ref_commit, unused_welcome, ref_next] = ref.commit(seed, {}, {});
+  const auto             serialized = mls::tls::marshal(ref_commit);
+  const faith_mls_span_t ref_wire{serialized.data(), serialized.size()};
+  faith_mls_group_t      applied{};
+  require(faith_mls_group_apply_commit(&owner, ref_wire, nullptr, 0, nullptr,
+                                       now, &applied) == FAITH_ERR_NOT_FOUND,
+          "RFC 9420 @12.4.2 rejects an authenticated Commit with an "
+          "unavailable proposal reference");
+  require(faith_mls_group_apply_commit(&owner, ref_wire, &parsed, 1, nullptr,
+                                       now, &applied) == FAITH_OK,
+          "creator accepted another member's reference Commit");
+  owner = applied;
+  require(faith_mls_group_apply_commit(&bob, ref_wire, &parsed, 1, nullptr, now,
+                                       &applied) == FAITH_ERR_NOT_FOUND,
+          "updated member needs its retained Update private key");
+  require(faith_mls_group_apply_commit(&bob, ref_wire, &parsed, 1, &update, now,
+                                       &applied) == FAITH_OK,
+          "updated member synchronized using its retained Update private key");
+  bob = applied;
+  ref = std::move(ref_next);
+  check_group(owner, ref);
+  check_group(bob, ref);
+
+  faith_mls_commit_t rotation{};
+  require(faith_mls_group_commit(&owner, nullptr, 0, 0, now, &rotation) ==
+              FAITH_OK,
+          "create an UpdatePath-only Commit");
+  check_rejected_commits(owner, bob, now, rotation.commit);
+
+  std::array<faith_mls_proposal_t, 2> remove_add{};
+  remove_add[0].type = FH_MLS_PROPOSAL_REMOVE;
+  remove_add[0].body.remove = bob.local.leaf;
+  remove_add[1] = add_proposal(doris_key, 0);
+  require(faith_mls_group_commit(&owner, remove_add.data(), remove_add.size(),
+                                 0, now, &commit) == FAITH_OK,
+          "mixed membership Commit");
+  faith_mls_group_t rotated{};
+  require(rotation.next.epoch == owner.epoch + 1 &&
+              commit.next.epoch == rotation.next.epoch &&
+              faith_mls_group_apply_commit(&bob, wire_buffer(rotation.commit),
+                                           nullptr, 0, nullptr, now,
+                                           &rotated) == FAITH_OK &&
+              rotated.epoch == rotation.next.epoch,
+          "RFC 9420 @14 stages two valid alternatives from the same epoch");
+  applied.epoch = UINT64_MAX;
+  require(faith_mls_group_apply_commit(&rotated, wire_buffer(commit.commit),
+                                       nullptr, 0, nullptr, now,
+                                       &applied) == FAITH_ERR_INVALID &&
+              applied.epoch == UINT64_MAX,
+          "RFC 9420 @14 rejects a competing Commit after the epoch advances");
+
+  require(faith_mls_group_apply_commit(&bob, wire_buffer(commit.commit),
+                                       nullptr, 0, nullptr, now,
+                                       &applied) == FAITH_OK &&
+              !faith_mls_group_active(&applied),
+          "removed client erased its private epoch state");
+  auto reference_next = ref.handle(ref_message(wire_buffer(commit.commit)));
+  require(reference_next.has_value(), "reference applied native Commit");
+  require(faith_mls_group_join(&conversation, &inviter, &doris_key,
+                               wire_buffer(commit.welcome), &doris) == FAITH_OK,
+          "new member joined the replacement leaf");
+  check_group(commit.next, *reference_next);
+  check_group(doris, *reference_next);
+
+  owner = commit.next;
+  const uint8_t      message[] = "only the new roster receives this";
+  faith_mls_buffer_t private_message{};
+  require(faith_mls_private_seal(&owner, &owner.application,
+                                 {message, sizeof(message)},
+                                 &private_message) == FAITH_OK,
+          "seal after a membership change");
+  faith_mls_private_content_t opened{};
+  require(faith_mls_private_open(&applied, &applied.application,
+                                 wire_buffer(private_message),
+                                 &opened) != FAITH_OK,
+          "removed member cannot open the next epoch");
+  require(faith_mls_private_open(&doris, &doris.application,
+                                 wire_buffer(private_message),
+                                 &opened) == FAITH_OK &&
+              opened.size == sizeof(message) &&
+              !std::memcmp(opened.data, message, sizeof(message)),
+          "replacement member can open the next epoch");
+
+  const auto fresh_bob = member_key(2, now);
+  const auto readmission = add_proposal(fresh_bob, 0);
+  require(faith_mls_group_commit(&owner, &readmission, 1, 0, now, &commit) ==
+                  FAITH_OK &&
+              faith_mls_group_join(&conversation, &inviter, &fresh_bob,
+                                   wire_buffer(commit.welcome),
+                                   &bob) == FAITH_OK,
+          "readmit a removed member with a fresh KeyPackage");
+  auto reference_rejoined =
+      reference_next->handle(ref_message(wire_buffer(commit.commit)));
+  require(reference_rejoined.has_value(),
+          "MLSpp applies the readmission commit");
+  check_group(bob, *reference_rejoined);
+  require(faith_mls_private_open(&bob, &bob.application,
+                                 wire_buffer(private_message),
+                                 &opened) != FAITH_OK,
+          "readmitted member cannot open messages from before readmission");
+
+  owner = commit.next;
+  check_private_messages(owner, bob, *reference_rejoined);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1170,6 +1478,7 @@ int main(int argc, char **argv) {
   check_epoch_keys(suite);
   check_public_messages(suite);
   check_secret_tree(suite);
+  check_group_transitions(suite);
   std::cout << "Encrypted Welcomes and mixed Commit group transitions verified "
                "in both directions\n";
   std::cout << "MLSpp tree math, validation, operations, epoch keys, and "
