@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod mls_delivery_tests;
 mod store;
 
 use crate::{platform::window::PlatformWaker, profiles::UsernameSettings};
