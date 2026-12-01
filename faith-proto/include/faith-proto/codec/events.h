@@ -29,7 +29,10 @@
   X(FAITH_EVENT_MLS_WELCOME, 7)                                                \
   X(FAITH_EVENT_MLS_KEYPACKAGE, 8)                                             \
   X(FAITH_EVENT_MLS_APPLICATION, 9)                                            \
-  X(FAITH_EVENT_MLS_GROUP_INFO, 10)
+  X(FAITH_EVENT_MLS_GROUP_INFO, 10)                                            \
+  X(FAITH_EVENT_MLS_EPOCH_READY, 11)
+
+#define FAITH_MLS_EPOCH_READY_SIZE (FAITH_CONVERSATION_ID_SIZE + 8)
 
 /* A forced invitation appends the force flag (1) and the requesting owner's
  * username to the legacy request event. The username has no terminator. */
