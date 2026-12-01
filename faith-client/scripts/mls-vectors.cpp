@@ -763,6 +763,395 @@ void check_public_messages(mls::CipherSuite suite) {
   }
 }
 
+faith_mls_join_key_t member_key(uint8_t member, uint64_t now) {
+  const faith_auth_id_t   auth{{member}};
+  const faith_device_id_t device{{member, 1}};
+  faith_mls_join_key_t    result{};
+  require(faith_mls_join_key_generate(&auth, &device, now - 1, now + 120,
+                                      &result) == FAITH_OK,
+          "generate Faith test KeyPackage");
+  return result;
+}
+
+faith_mls_proposal_t add_proposal(const faith_mls_join_key_t &member,
+                                  uint32_t                    sender) {
+  faith_mls_proposal_t proposal{};
+  proposal.type = FH_MLS_PROPOSAL_ADD;
+  proposal.sender = sender;
+  proposal.package_size = sizeof(member.package);
+  std::memcpy(proposal.body.package, member.package, sizeof(member.package));
+  return proposal;
+}
+
+faith_mls_span_t wire_buffer(const faith_mls_buffer_t &buffer) {
+  return {buffer.data, buffer.size};
+}
+
+mls::MLSMessage ref_message(faith_mls_span_t wire) {
+  return mls::tls::get<mls::MLSMessage>(
+      std::vector<uint8_t>(wire.data, wire.data + wire.size));
+}
+
+mls::State reference_join(mls::CipherSuite            suite,
+                          const faith_mls_join_key_t &key,
+                          const faith_mls_buffer_t   &wire,
+                          const mls::KeyPackage      *extended = nullptr) {
+  const auto welcome =
+      std::get<mls::Welcome>(ref_message(wire_buffer(wire)).message);
+  const auto package =
+      extended ? *extended
+               : mls::tls::get<mls::KeyPackage>(std::vector<uint8_t>(
+                     key.package + 4, key.package + sizeof(key.package)));
+  const auto init = mls::HPKEPrivateKey::parse(
+      suite, std::vector<uint8_t>(key.init, key.init + sizeof(key.init)));
+  const auto leaf = mls::HPKEPrivateKey::parse(
+      suite, std::vector<uint8_t>(key.leaf, key.leaf + sizeof(key.leaf)));
+  const auto signer = mls::SignaturePrivateKey::parse(
+      suite,
+      std::vector<uint8_t>(key.signing, key.signing + sizeof(key.signing)));
+
+  return mls::State(init, leaf, signer, package, welcome, {}, {});
+}
+
+void check_group(const faith_mls_group_t &native, const mls::State &reference) {
+  require(native.epoch == reference.epoch() && faith_mls_group_active(&native),
+          "group epoch");
+  check_encoding(native.tree, reference.tree());
+
+  const auto         expected = mls::tls::marshal(reference.group_context());
+  faith_mls_buffer_t context{};
+  require(faith_mls_group_context(&native, native.epoch, &context) ==
+                  FAITH_OK &&
+              context.size == expected.size() &&
+              !std::memcmp(context.data, expected.data(), expected.size()),
+          "MLS group context differs");
+}
+
+void check_rejected_private_frames(const faith_mls_group_t  &owner,
+                                   const faith_mls_group_t  &recipient,
+                                   const faith_mls_buffer_t &wire,
+                                   faith_mls_span_t          content) {
+  faith_mls_private_content_t opened{};
+  for (size_t size = 0; size < wire.size; size++) {
+    auto state = recipient.application;
+    require(faith_mls_private_open(&recipient, &state, {wire.data, size},
+                                   &opened) != FAITH_OK,
+            "RFC 9420 @6.3 rejects a truncated PrivateMessage");
+  }
+
+  auto malformed = wire;
+  malformed.data[malformed.size++] = 0;
+  auto state = recipient.application;
+  require(faith_mls_private_open(&recipient, &state, wire_buffer(malformed),
+                                 &opened) != FAITH_OK,
+          "RFC 9420 @6.3 rejects trailing bytes");
+
+  for (const size_t index :
+       {size_t(1), size_t(3), size_t(5), size_t(28), size_t(29)}) {
+    malformed = wire;
+    malformed.data[index] ^= 1;
+    state = recipient.application;
+    require(faith_mls_private_open(&recipient, &state, wire_buffer(malformed),
+                                   &opened) != FAITH_OK,
+            "RFC 9420 @6.3 rejects an invalid version, wire format, group, "
+            "epoch or content type");
+  }
+
+  malformed = wire;
+  // encode the 16-byte group ID using a vector length that is wider than needed
+  std::memmove(malformed.data + 6, malformed.data + 5, malformed.size - 5);
+  malformed.data[4] = 0x40;
+  malformed.data[5] = FAITH_CONVERSATION_ID_SIZE;
+  malformed.size++;
+  state = recipient.application;
+  require(faith_mls_private_open(&recipient, &state, wire_buffer(malformed),
+                                 &opened) != FAITH_OK,
+          "RFC 9420 @2.1.2 rejects non-minimal vector lengths");
+
+  auto other_signer = owner;
+  other_signer.signing[0] ^= 1;
+  require(faith_mls_private_seal(&other_signer, &other_signer.application,
+                                 content, &malformed) == FAITH_OK,
+          "build a private frame with valid AEAD and the wrong signature");
+  state = recipient.application;
+  require(faith_mls_private_open(&recipient, &state, wire_buffer(malformed),
+                                 &opened) == FAITH_ERR_NOT_EQUAL,
+          "RFC 9420 @6.1 rejects an invalid member signature after opening the "
+          "ciphertext");
+}
+
+void check_private_messages(faith_mls_group_t &owner, faith_mls_group_t &bob,
+                            mls::State &reference) {
+  const mls::bytes_ns::bytes        body{0x66, 0x61, 0x69, 0x74, 0x68};
+  const faith_mls_span_t            content{body.data(), body.size()};
+  std::array<faith_mls_buffer_t, 3> wire{};
+  for (auto &frame : wire)
+    require(faith_mls_private_seal(&owner, &owner.application, content,
+                                   &frame) == FAITH_OK,
+            "seal native MLS private message");
+
+  check_rejected_private_frames(owner, bob, wire[0], content);
+
+  std::vector<size_t> skipped;
+  for (const auto i : {2, 0, 1}) {
+    const auto [aad, plaintext] =
+        reference.unprotect(ref_message(wire_buffer(wire[i])));
+    require(aad.empty() && plaintext == body,
+            "MLSpp opens Faith ciphertext out of order");
+  }
+
+  faith_mls_private_content_t opened{};
+  require(faith_mls_private_open(&owner, &owner.application,
+                                 wire_buffer(wire[0]),
+                                 &opened) == FAITH_ERR_EXPIRED,
+          "Faith deletes the message key immediately after sealing");
+
+  auto damaged = wire[2];
+  damaged.data[damaged.size - 1] ^= 1;
+  auto staged = bob.application;
+  require(faith_mls_private_open(&bob, &staged, wire_buffer(damaged),
+                                 &opened) == FAITH_ERR_CRYPTO,
+          "Faith rejects a damaged private ciphertext");
+  for (const auto i : {2, 0, 1}) {
+    require(faith_mls_private_open(&bob, &bob.application, wire_buffer(wire[i]),
+                                   &opened) == FAITH_OK &&
+                opened.sender == owner.local.leaf &&
+                opened.size == body.size() &&
+                !std::memcmp(opened.data, body.data(), body.size()),
+            "Faith opens private messages out of order");
+
+    if (i == 2) {
+      for (size_t slot = 0; slot < FH_MLS_SKIPPED_KEYS; slot++) {
+        const auto &cached = bob.application.skipped[slot];
+        if (cached.present && cached.leaf == owner.local.leaf)
+          skipped.push_back(slot);
+      }
+
+      require(skipped.size() == 2, "out-of-order delivery retained both keys");
+    }
+  }
+
+  const faith_mls_message_key_t cleared{};
+  for (const auto slot : skipped) {
+    const auto &cached = bob.application.skipped[slot];
+    require(!cached.present &&
+                !std::memcmp(&cached.keys, &cleared, sizeof(cleared)),
+            "RFC 9420 @9.2 erases the bytes of skipped keys after use");
+  }
+
+  require(faith_mls_private_open(&bob, &bob.application, wire_buffer(wire[0]),
+                                 &opened) == FAITH_ERR_EXPIRED,
+          "Faith rejects a replayed private message");
+
+  const auto ref_wire =
+      mls::tls::marshal(reference.protect({0x11, 0x22}, body, 79));
+  require(faith_mls_private_open(&bob, &bob.application,
+                                 {ref_wire.data(), ref_wire.size()},
+                                 &opened) == FAITH_OK &&
+              opened.sender != bob.local.leaf && opened.size == body.size() &&
+              !std::memcmp(opened.data, body.data(), body.size()),
+          "Faith opens an MLSpp private message with authenticated data and "
+          "padding");
+}
+
+void check_private_padding(const faith_mls_group_t             &group,
+                           const faith_mls_application_state_t &state,
+                           const mls::AuthenticatedContent     &signed_content,
+                           mls::CipherSuite                     suite,
+                           const mls::GroupKeySource           &reference_keys,
+                           const mls::bytes_ns::bytes &sender_data_secret) {
+  const auto &content = signed_content.content;
+  const auto  type = content.content_type();
+  auto        keys = reference_keys;
+  const auto [generation, guard, key] = keys.next(type, mls::LeafIndex{0});
+  mls::tls::ostream sender_data, sender_aad, content_aad;
+  sender_data << mls::LeafIndex{0} << generation << guard;
+  sender_aad << content.group_id << content.epoch << type;
+  content_aad << content.group_id << content.epoch << type
+              << content.authenticated_data;
+
+  for (const uint8_t padding : {0, 1}) {
+    mls::tls::ostream plaintext;
+    plaintext << std::get<mls::ApplicationData>(content.content)
+              << signed_content.auth << padding;
+    const auto ciphertext = suite.hpke().aead.seal(
+        key.key, key.nonce, content_aad.bytes(), plaintext.bytes());
+    const auto sender_key = mls::KeyScheduleEpoch::sender_data_keys(
+        suite, sender_data_secret, ciphertext);
+    const auto encrypted_sender =
+        suite.hpke().aead.seal(sender_key.key, sender_key.nonce,
+                               sender_aad.bytes(), sender_data.bytes());
+    mls::tls::ostream message;
+    message << mls::ProtocolVersion::mls10
+            << mls::WireFormat::mls_private_message << content.group_id
+            << content.epoch << type << content.authenticated_data
+            << encrypted_sender << ciphertext;
+
+    const auto                  wire = message.bytes();
+    auto                        staged = state;
+    faith_mls_private_content_t opened{};
+    require(faith_mls_private_open(&group, &staged, {wire.data(), wire.size()},
+                                   &opened) ==
+                (padding ? FAITH_ERR_INVALID : FAITH_OK),
+            "RFC 9420 @6.3 accepts zero padding and rejects authenticated "
+            "nonzero padding");
+  }
+}
+
+void check_secret_tree(mls::CipherSuite suite) {
+  using mls::bytes_ns::bytes;
+  const auto                    now = static_cast<uint64_t>(std::time(nullptr));
+  const faith_conversation_id_t id{{4, 2}};
+  const bytes                   group_id(
+      std::vector<uint8_t>(id.bytes, id.bytes + sizeof(id.bytes)));
+  const bytes                 body{0x11, 0x55, 0x99};
+  const std::vector<uint32_t> generations{0, 1, 3, 5};
+  size_t                      checked = 0;
+
+  for (uint32_t width = 1; width <= FH_MLS_TREE_LEAVES; width *= 2) {
+    const mls_vectors::SecretTreeTestVector vector(suite, width, generations);
+    const auto                             &sd = vector.sender_data;
+    const faith_mls_span_t  sample{sd.ciphertext.data(), sd.ciphertext.size()};
+    faith_mls_message_key_t sender_keys{};
+    require(faith_mls_derive(sd.sender_data_secret.data(), "key", sample,
+                             sender_keys.key,
+                             sizeof(sender_keys.key)) == FAITH_OK &&
+                faith_mls_derive(sd.sender_data_secret.data(), "nonce", sample,
+                                 sender_keys.nonce,
+                                 sizeof(sender_keys.nonce)) == FAITH_OK &&
+                !std::memcmp(sender_keys.key, sd.key.data(),
+                             sizeof(sender_keys.key)) &&
+                !std::memcmp(sender_keys.nonce, sd.nonce.data(),
+                             sizeof(sender_keys.nonce)),
+            "sender data keys differ from MLSpp");
+
+    std::vector<faith_mls_join_key_t> members;
+    std::vector<faith_mls_proposal_t> additions;
+    for (uint32_t leaf = 0; leaf < width; leaf++) {
+      members.push_back(member_key(leaf + 1, now));
+      if (leaf)
+        additions.push_back(add_proposal(members.back(), 0));
+    }
+
+    faith_mls_group_t group{};
+    require(faith_mls_group_create(&id, &members[0], &group) == FAITH_OK,
+            "create group for secret tree vector");
+    if (width > 1) {
+      faith_mls_commit_t commit{};
+      require(faith_mls_group_commit(&group, additions.data(), additions.size(),
+                                     0, now, &commit) == FAITH_OK,
+              "grow group for secret tree vector");
+      group = commit.next;
+    }
+
+    const auto                    root = faith_mls_tree_root(&group.tree);
+    faith_mls_application_state_t state{};
+    state.nodes = UINT64_C(1) << root;
+    std::memcpy(state.secrets[root], vector.encryption_secret.data(),
+                FAITH_MLS_KEY_SIZE);
+    std::memcpy(state.sender_data, sd.sender_data_secret.data(),
+                FAITH_MLS_KEY_SIZE);
+    mls::GroupKeySource reference_keys(suite, mls::LeafCount{width},
+                                       vector.encryption_secret);
+    const auto confirmed_size = group.epoch ? sizeof(group.confirmed) : 0;
+    const mls::GroupContext context{
+        suite,
+        group_id,
+        group.epoch,
+        bytes(std::vector<uint8_t>(group.tree_hash,
+                                   group.tree_hash + sizeof(group.tree_hash))),
+        bytes(std::vector<uint8_t>(group.confirmed,
+                                   group.confirmed + confirmed_size)),
+        {}};
+
+    for (uint32_t leaf = 0; leaf < width; leaf++) {
+      const auto &member = members[leaf];
+      const auto  signing = mls::SignaturePrivateKey::parse(
+          suite, std::vector<uint8_t>(member.signing,
+                                       member.signing + sizeof(member.signing)));
+      const auto content =
+          mls::GroupContent{group_id,
+                            group.epoch,
+                            {mls::MemberSender{mls::LeafIndex{leaf}}},
+                            {0x79},
+                            mls::ApplicationData{body}};
+      const auto signed_content =
+          mls::AuthenticatedContent::sign(mls::WireFormat::mls_private_message,
+                                          content, suite, signing, context);
+      if (width == 1) {
+        check_private_padding(group, state, signed_content, suite,
+                              reference_keys, sd.sender_data_secret);
+        auto                          bounds_keys = reference_keys;
+        auto                          bounds_state = state;
+        const std::array<uint32_t, 4> generations_to_open{95, 96, 128, 129};
+        std::array<bytes, generations_to_open.size()> frames;
+        size_t                                        frame = 0;
+        for (uint32_t generation = 0; generation <= generations_to_open.back();
+             generation++) {
+          const auto message = mls::PrivateMessage::protect(
+              signed_content, suite, bounds_keys, sd.sender_data_secret, 0);
+          if (generation == generations_to_open[frame])
+            frames[frame++] = mls::tls::marshal(mls::MLSMessage{message});
+        }
+
+        faith_mls_private_content_t opened{};
+        const auto                  open = [&](size_t i) {
+          return faith_mls_private_open(&group, &bounds_state,
+                                                         {frames[i].data(), frames[i].size()},
+                                                         &opened);
+        };
+        require(
+            open(3) == FAITH_ERR_INVALID && open(2) == FAITH_OK,
+            "RFC 9420 @15.3 rejects a jump of 129 and accepts a jump of 128");
+        require(open(0) == FAITH_ERR_EXPIRED && open(1) == FAITH_OK,
+                "RFC 9420 @15.3 retains only the 32 newest skipped keys");
+      }
+
+      // jump past the vector generations so Faith retains their unused keys
+      mls::PrivateMessage protected_message;
+      for (uint32_t generation = 0; generation <= generations.back() + 1;
+           generation++)
+        protected_message = mls::PrivateMessage::protect(
+            signed_content, suite, reference_keys, sd.sender_data_secret, 7);
+
+      const auto wire = mls::tls::marshal(mls::MLSMessage{protected_message});
+      faith_mls_private_content_t opened{};
+      require(faith_mls_private_open(&group, &state, {wire.data(), wire.size()},
+                                     &opened) == FAITH_OK &&
+                  opened.sender == leaf && opened.size == body.size() &&
+                  !std::memcmp(opened.data, body.data(), body.size()),
+              "MLSpp secret tree application frame did not open");
+
+      for (const auto &step : vector.leaves.at(leaf)) {
+        const auto key =
+            std::find_if(std::begin(state.skipped), std::end(state.skipped),
+                         [&](const auto &cached) {
+                           return cached.present && cached.leaf == leaf &&
+                                  cached.generation == step.generation;
+                         });
+        require(key != std::end(state.skipped) &&
+                    !std::memcmp(key->keys.key, step.application_key.data(),
+                                 sizeof(key->keys.key)) &&
+                    !std::memcmp(key->keys.nonce, step.application_nonce.data(),
+                                 sizeof(key->keys.nonce)),
+                "skipped sender key or nonce differs from MLSpp");
+        checked++;
+      }
+    }
+
+    require(!state.nodes,
+            "RFC 9420 @9.2 clears consumed nodes from the secret tree");
+    for (const auto &secret : state.secrets)
+      require(std::all_of(std::begin(secret), std::end(secret),
+                          [](uint8_t b) { return b == 0; }),
+              "RFC 9420 @9.2 erases the bytes of expanded and consumed tree "
+              "secrets");
+  }
+
+  std::cout << checked
+            << " MLSpp application ratchet keys and nonces matched\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -780,6 +1169,7 @@ int main(int argc, char **argv) {
   check_crypto_basics(suite);
   check_epoch_keys(suite);
   check_public_messages(suite);
+  check_secret_tree(suite);
   std::cout << "Encrypted Welcomes and mixed Commit group transitions verified "
                "in both directions\n";
   std::cout << "MLSpp tree math, validation, operations, epoch keys, and "
