@@ -328,7 +328,224 @@ fn private_delivery_through_rust_store() {
         "private reply after restart",
     );
 
+    let legacy = Id::random().unwrap();
+    owner
+        .client
+        .request_conversation_with_disclosure(legacy, peer.auth, true, false)
+        .unwrap();
+    let invite = wait(&peer, |event| event.kind == EventKind::ConversationRequest);
+    assert_eq!(invite.message, owner_name);
+    respond_to_invite(&owner, &peer, legacy, true, false);
+    let creation = packet(legacy, &members, GroupKind::Create, "");
+    owner
+        .store
+        .enqueue(&creation, &members, None, None)
+        .unwrap();
+    owner.client.deliver_group(&creation, &members).unwrap();
+    for profile in [&owner, &peer] {
+        wait(profile, |event| {
+            event.kind == EventKind::GroupReceived && event.ids[0] == legacy
+        });
+    }
+
+    deliver_chat(&owner, &peer, legacy, &members, "legacy chat");
+
+    let third_name = format!("Carol{}", &run[..14]);
+    let third = profile(&root.join("third"), &third_name, true, true);
+    let declined = Id::random().unwrap();
+    peer.client
+        .request_conversation_with_disclosure(declined, third.auth, false, false)
+        .unwrap();
+    wait(&third, |event| {
+        event.kind == EventKind::ConversationRequest && event.ids[0] == declined
+    });
+    respond_to_invite(&peer, &third, declined, false, false);
+    assert!(third.store.conversation(declined).unwrap().is_none());
+    assert!(third.store.requests().unwrap().is_empty());
+
+    let multi = Id::random().unwrap();
+    let multi_members = [peer.auth, owner.auth, third.auth];
+    for profile in [&owner, &third] {
+        peer.client
+            .request_conversation_with_disclosure(multi, profile.auth, false, false)
+            .unwrap();
+        wait(profile, |event| {
+            event.kind == EventKind::ConversationRequest && event.ids[0] == multi
+        });
+    }
+
+    for profile in [&owner, &third] {
+        respond_to_invite(&peer, profile, multi, true, false);
+    }
+
+    let creation = packet(multi, &multi_members, GroupKind::Create, "");
+    peer.store
+        .enqueue(&creation, &multi_members, None, None)
+        .unwrap();
+    peer.client
+        .deliver_group(&creation, &multi_members)
+        .unwrap();
+    for profile in [&owner, &peer, &third] {
+        wait(profile, |event| {
+            event.kind == EventKind::GroupReceived && event.ids[0] == multi
+        });
+    }
+
+    wait(&third, |event| {
+        event.kind == EventKind::ConversationWritable && event.ids[0] == multi
+    });
+    let count = OBSERVED.lock().unwrap().len();
+    send_chat(&peer, multi, &multi_members, "initial multi-member group");
+    for profile in [&owner, &third] {
+        wait(profile, |event| is_chat(event, multi));
+    }
+
+    for profile in [&owner, &peer, &third] {
+        expect_chat(profile, peer.auth, multi, "initial multi-member group");
+    }
+
+    assert!(
+        OBSERVED.lock().unwrap()[count..]
+            .iter()
+            .any(|(direction, id, _)| *direction == MlsCiphertextDirection::Sent && *id == multi)
+    );
+
+    let optional = Id::random().unwrap();
+    let initial_members = [peer.auth, owner.auth];
+    peer.client
+        .request_conversation_with_disclosure(optional, owner.auth, false, false)
+        .unwrap();
+    let invite = wait(&owner, |event| {
+        event.kind == EventKind::ConversationRequest && event.ids[0] == optional
+    });
+    assert!(invite.message.is_empty());
+    respond_to_invite(&peer, &owner, optional, true, true);
+
+    let creation = packet(optional, &initial_members, GroupKind::Create, "");
+    peer.store
+        .enqueue(&creation, &initial_members, None, None)
+        .unwrap();
+    peer.client
+        .deliver_group(&creation, &initial_members)
+        .unwrap();
+    for profile in [&owner, &peer] {
+        let disclosure = wait(profile, |event| {
+            event.kind == EventKind::ConversationUsernames && event.ids[0] == optional
+        });
+        assert_eq!(
+            disclosure.conversation_usernames(),
+            Some(vec![(owner.auth, owner_name.as_str())])
+        );
+    }
+
+    deliver_chat(
+        &peer,
+        &owner,
+        optional,
+        &initial_members,
+        "private before admission",
+    );
+
+    let optional_members = [peer.auth, owner.auth, third.auth];
+    peer.client
+        .request_conversation_with_disclosure(optional, third.auth, false, false)
+        .unwrap();
+    wait(&third, |event| {
+        event.kind == EventKind::ConversationRequest && event.ids[0] == optional
+    });
+    respond_to_invite(&peer, &third, optional, true, false);
+    let mut add = packet(optional, &optional_members, GroupKind::Update, "");
+    add.revision = 1;
+    peer.client.deliver_group(&add, &optional_members).unwrap();
+    for profile in [&owner, &peer, &third] {
+        wait(profile, |event| {
+            event.kind == EventKind::GroupReceived && event.ids[0] == optional
+        });
+        let chat = profile.store.conversation(optional).unwrap().unwrap();
+        assert_eq!(chat.revision, 1);
+        assert_eq!(chat.members, optional_members);
+    }
+
+    let shared_name = (owner.auth, owner_name.clone());
+    if !third.store.usernames().unwrap().contains(&shared_name) {
+        wait(&third, |event| {
+            event.kind == EventKind::ConversationUsernames && event.ids[0] == optional
+        });
+    }
+
+    assert_eq!(third.store.usernames().unwrap(), vec![shared_name]);
+    assert!(history(&third, optional).is_empty());
+
+    let maximum_body = "🦀".repeat(faith_client::MAX_TEXT / 4);
+    send_chat(&peer, optional, &optional_members, &maximum_body);
+    for profile in [&owner, &third] {
+        wait(profile, |event| is_chat(event, optional));
+    }
+
+    for profile in [&owner, &peer, &third] {
+        expect_chat(profile, peer.auth, optional, &maximum_body);
+    }
+
+    let previous_epoch_wire = last_ciphertext(optional);
+    let remaining_members = [peer.auth, owner.auth];
+    let mut update = packet(optional, &remaining_members, GroupKind::Update, "");
+    update.revision = 2;
+    peer.client
+        .deliver_group(&update, &optional_members)
+        .unwrap();
+    for profile in [&owner, &peer, &third] {
+        wait(profile, |event| {
+            event.kind == EventKind::GroupReceived && event.ids[0] == optional
+        });
+    }
+
+    assert!(!third.store.conversation(optional).unwrap().unwrap().active);
+    let message = packet(
+        optional,
+        &optional_members,
+        GroupKind::Message,
+        "removed sender",
+    );
+    assert!(
+        third
+            .client
+            .deliver_group(&message, &optional_members)
+            .is_err()
+    );
+    peer.client
+        .send_mls(MlsMessageKind::Application, optional, &previous_epoch_wire)
+        .unwrap();
+    wait(&peer, |event| {
+        event.mls_result() == Some((MlsMessageKind::Application, false))
+    });
+    deliver_chat(
+        &peer,
+        &owner,
+        optional,
+        &remaining_members,
+        "private after removal",
+    );
+
+    drop(third);
     drop(owner);
     drop(peer);
+
+    let observed = OBSERVED.lock().unwrap();
+    assert!(
+        observed
+            .iter()
+            .any(|(direction, _, _)| { *direction == MlsCiphertextDirection::Received })
+    );
+    for (direction, id, bytes) in observed.iter() {
+        assert_ne!(*id, legacy);
+        assert_ne!(*id, declined);
+        assert!(bytes.starts_with(&[0x00, 0x01, 0x00, 0x02]));
+        if *direction == MlsCiphertextDirection::Received {
+            assert!(observed.iter().any(|(sent, sent_id, sent_bytes)| {
+                *sent == MlsCiphertextDirection::Sent && id == sent_id && bytes == sent_bytes
+            }));
+        }
+    }
+
     std::fs::remove_dir_all(root).unwrap();
 }
