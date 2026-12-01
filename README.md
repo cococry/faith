@@ -1,8 +1,5 @@
 # faith
 
-> [!WARNING]
-> faith is in active pre-alpha development and is, from a user's point of view, currently unusable for its intended purpose.
->  However, this will change soon™.
 <img align="left" style="width:200px" src="https://github.com/cococry/faith/blob/main/assets/logo.png" width="200px">
 
 **faith is an E2EE instant messenger optimized for security, 
