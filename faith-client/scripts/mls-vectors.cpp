@@ -1696,6 +1696,79 @@ void check_group_info_extensions(mls::CipherSuite suite) {
            "RFC 9420 @12.4.3.1 checks the signed GroupInfo confirmation tag");
 }
 
+void check_persisted_join_key(mls::CipherSuite suite,
+                              const char      *identity_path) {
+  const std::string store_path = std::string(identity_path) + ".persist";
+  std::array<uint8_t, FAITH_ED25519_PRIVATE_KEY_SIZE> identity_private{};
+  std::fill(identity_private.begin(), identity_private.end(), 0x5a);
+  const faith_auth_id_t   auth{{1, 2, 3}};
+  const faith_device_id_t device{{4, 5, 6}};
+  const auto              now = static_cast<uint64_t>(std::time(nullptr));
+  faith_mls_join_key_t    key{};
+  require(faith_mls_join_key_generate(&auth, &device, now - 60,
+                                      now + 7 * 24 * 60 * 60, &key) == FAITH_OK,
+          "generate persisted KeyPackage");
+  std::array<uint8_t, FAITH_MLS_KEYPACKAGE_REF_SIZE> ref{};
+  require(faith_mls_keypackage_reference(key.package, sizeof(key.package),
+                                         ref.data()) == FAITH_OK,
+          "persisted KeyPackage reference");
+  const auto package = std::get<mls::KeyPackage>(
+      ref_message({key.package, sizeof(key.package)}).message);
+  const auto expected = suite.ref(package);
+  require(!std::memcmp(ref.data(), expected.data(), ref.size()),
+          "RFC 9420 @5.2 KeyPackageRef matches MLSpp");
+
+  faith_mls_sessions_t *sessions = nullptr;
+  require(_faith_mls_sessions_create(&sessions) == FAITH_OK &&
+              _faith_mls_sessions_storage(sessions, store_path.c_str(),
+                                          identity_private.data()) ==
+                  FAITH_OK &&
+              _faith_mls_sessions_keypackage_add(sessions, &key) == FAITH_OK,
+          "store encrypted KeyPackage state");
+  _faith_mls_sessions_destroy(sessions);
+
+  sessions = nullptr;
+  faith_mls_join_key_t restored{};
+  require(
+      _faith_mls_sessions_create(&sessions) == FAITH_OK &&
+          _faith_mls_sessions_storage(sessions, store_path.c_str(),
+                                      identity_private.data()) == FAITH_OK &&
+          _faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
+              FAITH_OK &&
+          !std::memcmp(&key, &restored, sizeof(key)),
+      "restore encrypted KeyPackage state after restart");
+  const auto backup = store_path + ".backup";
+  require(rename(store_path.c_str(), backup.c_str()) == 0 &&
+              mkdir(store_path.c_str(), 0700) == 0,
+          "block the next atomic state replacement");
+  require(_faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
+                  FAITH_ERR_IO &&
+              _faith_mls_sessions_keypackage_get(sessions, ref.data(),
+                                                 &restored) == FAITH_OK &&
+              !std::memcmp(&key, &restored, sizeof(key)),
+          "a failed save rolls back pending KeyPackage consumption");
+  require(rmdir(store_path.c_str()) == 0 &&
+              rename(backup.c_str(), store_path.c_str()) == 0,
+          "unblock atomic state replacement");
+
+  require(_faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
+              FAITH_OK,
+          "discard consumed KeyPackage");
+  _faith_mls_sessions_destroy(sessions);
+
+  sessions = nullptr;
+  require(
+      _faith_mls_sessions_create(&sessions) == FAITH_OK &&
+          _faith_mls_sessions_storage(sessions, store_path.c_str(),
+                                      identity_private.data()) == FAITH_OK &&
+          _faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
+              FAITH_ERR_NOT_FOUND,
+      "persist KeyPackage consumption");
+  _faith_mls_sessions_destroy(sessions);
+  OPENSSL_cleanse(&key, sizeof(key));
+  OPENSSL_cleanse(&restored, sizeof(restored));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1718,6 +1791,7 @@ int main(int argc, char **argv) {
   check_max_group();
   check_keypackage_extensions(suite);
   check_group_info_extensions(suite);
+  check_persisted_join_key(suite, argv[1]);
   std::cout << "Encrypted Welcomes and mixed Commit group transitions verified "
                "in both directions\n";
   std::cout << "MLSpp tree math, validation, operations, epoch keys, and "
