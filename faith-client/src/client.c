@@ -132,9 +132,14 @@ struct faith_client {
   atomic_bool                 event_stream_ready;
   faith_client_store_event_fn store_event;
   void                       *store_event_context;
+  faith_client_mls_ciphertext_fn mls_ciphertext;
+  void                          *mls_ciphertext_context;
   buffered_event_slot_t       ev_reorder_window[EV_REORDER_WINDOW_SIZE];
 };
 
+static void
+_client_notify_mls_chat_result(faith_client_t                        *client,
+                               const faith_envl_stc_command_result_t *res);
 static void
 _client_notify_command_result(faith_client_t                        *client,
                               const faith_envl_stc_command_result_t *res);
@@ -158,7 +163,7 @@ static faith_status_code_t _client_write_frame_sync(SSL                   *ssl,
                                                     size_t   payload_size);
 static faith_status_code_t _client_push_event_ex(
     faith_client_t *client, faith_event_type_t type, uint64_t value0,
-    uint64_t value1, uint8_t value0_128[16], uint8_t value1_128[16],
+    uint64_t value1, const uint8_t value0_128[16], const uint8_t value1_128[16],
     const char *message, char *chat_message, size_t chat_message_size);
 static faith_status_code_t _client_push_event(faith_client_t    *client,
                                               faith_event_type_t type,
@@ -263,6 +268,14 @@ _client_new_identity(client_side_identity_t *o_ident,
 static faith_status_code_t
 _client_send_command_result_event(faith_client_t                        *client,
                                   const faith_envl_stc_command_result_t *res);
+
+static void
+_client_notify_mls_chat_result(faith_client_t                        *client,
+                               const faith_envl_stc_command_result_t *res) {
+  faith_envl_stc_command_result_t result = *res;
+  result.type = FAITH_COMMAND_GROUP_DELIVER;
+  _client_send_command_result_event(client, &result);
+}
 
 static void
 _client_notify_command_result(faith_client_t                        *client,
@@ -524,7 +537,7 @@ defer:
 
 static faith_status_code_t _client_push_event_ex(
     faith_client_t *client, faith_event_type_t type, uint64_t value0,
-    uint64_t value1, uint8_t value0_128[16], uint8_t value1_128[16],
+    uint64_t value1, const uint8_t value0_128[16], const uint8_t value1_128[16],
     const char *message, char *chat_message, size_t chat_message_size) {
   if (!client)
     return FAITH_ERR_INVALID;
@@ -780,6 +793,15 @@ static faith_status_code_t _client_send_command(
   _FH_CHECK_DEFER(_client_send_envelope_locked(client, &cmd_envl));
 
   free(body);
+
+  if (type == FAITH_COMMAND_MLS_APPLICATION && client->mls_ciphertext) {
+    faith_mls_message_wrapper_t wrapper;
+    if (faith_mls_message_wrapper_decode(payload, payload_size, &wrapper) ==
+        FAITH_OK)
+      client->mls_ciphertext(client->mls_ciphertext_context, true,
+                             &wrapper.conversation_id, wrapper.message,
+                             wrapper.message_size);
+  }
 
   if (g_log_enable_tracing) {
     char cmd_id_hex[33];
@@ -2625,6 +2647,8 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
   client->insecure_skip_verify = cfg->insecure_skip_verify;
   client->store_event = cfg->store_event;
   client->store_event_context = cfg->store_event_context;
+  client->mls_ciphertext = cfg->mls_ciphertext;
+  client->mls_ciphertext_context = cfg->mls_ciphertext_context;
   client->enable_mls = cfg->enable_mls;
 
   if (pthread_mutex_init(&client->lock, NULL) != 0)
@@ -3175,4 +3199,49 @@ faith_status_code_t _faith_client_send_command(faith_client_t *client,
                                                faith_command_type_t type) {
   return _client_send_command(client, data, size, type,
                               _client_notify_command_result, NULL);
+}
+
+faith_status_code_t
+_faith_client_send_mls_chat(faith_client_t                    *client,
+                            const faith_mls_message_wrapper_t *wrapper) {
+  uint8_t           payload[FAITH_COMMAND_PAYLOAD_SIZE_MAX];
+  faith_body_size_t size;
+  _FH_CHECK_RETURN(faith_mls_message_wrapper_encode(payload, sizeof(payload),
+                                                    &size, wrapper));
+
+  return _client_send_command(client, payload, size,
+                              FAITH_COMMAND_MLS_APPLICATION,
+                              _client_notify_mls_chat_result, NULL);
+}
+
+faith_status_code_t _faith_client_publish_mls_application(
+    faith_client_t *client, const faith_conversation_id_t *conversation,
+    uint64_t sequence, uint32_t type, const uint8_t *data, size_t size) {
+  const bool chat = type == FAITH_CLIENT_AUTHENTICATED_CHAT_EVENT;
+  char      *copy = malloc(size);
+  if (!copy)
+    return FAITH_ERR_NOMEM;
+
+  memcpy(copy, data, size);
+  faith_status_code_t rc = FAITH_OK;
+  if (client->store_event)
+    rc = client->store_event(client->store_event_context,
+                             &client->ident.auth_id, &client->ident.device_id,
+                             sequence, type, data, size);
+
+  if (rc == FAITH_OK) {
+    rc = _client_push_event_ex(
+        client,
+        chat ? FAITH_EVENT_GROUP_RECEIVED
+             : FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED,
+        sequence, chat ? FAITH_GROUP_MESSAGE : 0, conversation->bytes, NULL,
+        chat ? "mls" : NULL, copy, size);
+  }
+
+  if (rc != FAITH_OK) {
+    OPENSSL_cleanse(copy, size);
+    free(copy);
+  }
+
+  return rc;
 }

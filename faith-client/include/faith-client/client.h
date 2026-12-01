@@ -37,6 +37,9 @@ typedef enum {
 
 typedef struct faith_client faith_client_t;
 
+#define FAITH_CLIENT_AUTHENTICATED_CHAT_EVENT 256u
+#define FAITH_CLIENT_SKIPPED_EVENT            257u
+
 /* Return FAITH_OK only after an idempotent durable commit. The callback runs
  * on the reader thread. Key stored events by (auth_id, device_id, sequence).
  * A repeated sequence must not repeat application side effects.
@@ -49,6 +52,10 @@ typedef struct faith_client faith_client_t;
 typedef faith_status_code_t (*faith_client_store_event_fn)(
     void *context, const faith_auth_id_t *auth_id,
     const faith_device_id_t *device_id, uint64_t sequence, uint32_t type,
+    const uint8_t *data, size_t size);
+
+typedef void (*faith_client_mls_ciphertext_fn)(
+    void *context, bool outbound, const faith_conversation_id_t *conversation,
     const uint8_t *data, size_t size);
 
 typedef struct {
@@ -69,6 +76,8 @@ typedef struct {
 
   /* Set the MLS delivery flag on new conversation requests. */
   bool enable_mls;
+  faith_client_mls_ciphertext_fn mls_ciphertext;
+  void                          *mls_ciphertext_context;
 } faith_client_config_t;
 
 typedef struct {
