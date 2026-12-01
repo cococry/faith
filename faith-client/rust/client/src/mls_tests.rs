@@ -162,12 +162,11 @@ fn keypackages_are_signed_bound_and_owned_per_package() {
         unsafe { sys::faith_mls_keypackage_submit(client.raw.as_ptr(), refs[1].as_ptr()) },
         sys::FAITH_ERR_NOT_CONNECTED
     );
-    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     drop(client);
     let client = Client::new(config(&root)).unwrap();
     assert_eq!(
         unsafe { sys::faith_mls_keypackage_discard(client.raw.as_ptr(), refs[1].as_ptr()) },
-        sys::FAITH_ERR_NOT_FOUND
+        sys::FAITH_OK
     );
     drop(client);
     std::fs::remove_dir_all(root).unwrap();

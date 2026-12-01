@@ -473,7 +473,10 @@ static faith_status_code_t
 _mls_session_process_queued(faith_mls_sessions_t *sessions,
                             faith_mls_session_t  *session,
                             faith_client_t       *client) {
-  if (!session->active || session->pending_commit || !session->proposal_count)
+  if (!faith_mls_group_active(&session->group) ||
+      session->group.local.leaf != 0 || session->pending_commit ||
+      !session->proposal_count ||
+      session->ready_epoch != session->group.epoch + 1)
     return FAITH_OK;
 
   uint32_t references = 0;
@@ -490,7 +493,8 @@ static faith_status_code_t
 _mls_session_finish_pending_group(faith_mls_sessions_t *sessions,
                                   faith_mls_session_t  *session,
                                   faith_client_t       *client) {
-  if (!session->has_deferred_group || session->pending_commit)
+  if (!session->has_deferred_group || session->pending_commit ||
+      session->ready_epoch != session->group.epoch + 1)
     return FAITH_OK;
 
   if (!session->active || session->group.local.leaf != 0)
@@ -1306,16 +1310,25 @@ _faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
   pthread_mutex_lock(&sessions->lock);
   for (size_t i = 0; i < sessions->count && rc == FAITH_OK; i++) {
     faith_mls_session_t *session = &sessions->items[i];
+    session->announcing_epoch = 0;
     if (session->pending_commit) {
       rc = _mls_session_send(client, FAITH_COMMAND_MLS_COMMIT, &session->id,
                              session->staged.commit.data,
                              session->staged.commit.size);
+    } else if (session->last_welcome.size &&
+               session->ready_epoch != session->group.epoch + 1) {
+      rc = _mls_session_send(client, FAITH_COMMAND_MLS_WELCOME, &session->id,
+                             session->last_welcome.data,
+                             session->last_welcome.size);
     } else if (session->has_update) {
       rc = _mls_session_send(client, FAITH_COMMAND_MLS_PROPOSAL, &session->id,
                              session->update_message.data,
                              session->update_message.size);
+    } else {
+      rc = _mls_session_announce(sessions, session, client);
     }
   }
+
   pthread_mutex_unlock(&sessions->lock);
   return rc;
 }
@@ -1426,9 +1439,9 @@ faith_status_code_t _faith_mls_sessions_keypackage_discard(
   return rc;
 }
 
-faith_status_code_t
-_faith_mls_sessions_enable(faith_mls_sessions_t          *sessions,
-                           const faith_conversation_id_t *conversation) {
+faith_status_code_t _faith_mls_sessions_enable(
+    faith_mls_sessions_t *sessions, const faith_conversation_id_t *conversation,
+    const faith_auth_id_t *inviter, bool disclose_username) {
   if (!sessions || !conversation)
     return FAITH_ERR_INVALID;
 
@@ -1439,7 +1452,20 @@ _faith_mls_sessions_enable(faith_mls_sessions_t          *sessions,
     pthread_mutex_unlock(&sessions->lock);
     return FAITH_ERR_NOMEM;
   }
+
+  if (inviter) {
+    if (session->has_inviter &&
+        !faith_client_id_equal(session->inviter, *inviter)) {
+      pthread_mutex_unlock(&sessions->lock);
+      return FAITH_ERR_UNAUTHORIZED;
+    }
+
+    session->inviter = *inviter;
+    session->has_inviter = true;
+  }
+
   session->enabled = true;
+  session->disclose_username |= disclose_username;
   faith_status_code_t rc = _mls_session_save_locked(sessions);
   pthread_mutex_unlock(&sessions->lock);
 
@@ -1724,6 +1750,12 @@ faith_status_code_t _faith_mls_sessions_group_event(
   }
 
   if (packet->kind == FAITH_GROUP_CREATE && !session->active) {
+    if (session->has_inviter &&
+        !faith_client_id_equal(session->inviter, packet->members[0])) {
+      pthread_mutex_unlock(&sessions->lock);
+      return FAITH_ERR_UNAUTHORIZED;
+    }
+
     session->enabled |= enabled;
     session->inviter = packet->members[0];
     session->has_inviter = true;
@@ -1753,7 +1785,9 @@ faith_status_code_t _faith_mls_sessions_group_event(
       }
 
       session->group = group;
+      OPENSSL_cleanse(&group, sizeof(group));
       session->active = true;
+      session->ready_epoch = 1;
       rc = _mls_session_process_queued(sessions, session, client);
       if (rc == FAITH_OK)
         rc = _mls_session_save_locked(sessions);

@@ -122,6 +122,9 @@ faith_status_code_t faith_client_identity(faith_client_t    *client,
                                           faith_auth_id_t   *auth,
                                           faith_device_id_t *device);
 
+faith_status_code_t faith_client_set_disclosure_username(faith_client_t *client,
+                                                         const char *username);
+
 /* Request each peer's approval before delivering packets for this conversation.
  * Request and response events carry the sequence in value0, conversation ID
  * in value0_128, and peer auth ID in value1_128. For responses, value1 is 1
@@ -130,15 +133,6 @@ faith_status_code_t faith_client_identity(faith_client_t    *client,
  * Username notifications carry the conversation ID in value0_128 and the
  * username event body in chat_message. The store callback receives these events
  * before acknowledgment, using the payload format in codec/commands.h. */
-faith_status_code_t
-faith_client_request_conversation(faith_client_t                *client,
-                                  const faith_conversation_id_t *conversation,
-                                  const faith_auth_id_t         *recipient);
-
-faith_status_code_t faith_client_request_conversation_with_policy(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *recipient, bool force_username_disclosure);
-
 faith_status_code_t faith_client_request_conversation_with_disclosure(
     faith_client_t *client, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *recipient, bool force_username_disclosure,
