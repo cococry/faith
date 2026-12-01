@@ -5,7 +5,7 @@
 >  However, this will change soon™.
 <img align="left" style="width:200px" src="https://github.com/cococry/faith/blob/main/assets/logo.png" width="200px">
 
-**faith is an instant messenger optimized for security, 
+**faith is an E2EE instant messenger optimized for security, 
 native performance & user customization.**
 
 The ***faith*** [<ins>UI client</ins>](https://github.com/cococry/faith/tree/main/faith-ui) is designed around native, GPU accelerated rendering
@@ -30,6 +30,7 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 ## Current features 
 
 **UI (high level) related:**
+- Full **E2E encryption** with an in-house [MLS (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420.html) implementation
 - All persistent storage is **stored locally and never persistently kept on server DBs**
 - Create unlimited profiles, **each with their own new identity**
 - Create **disposable profiles** with no public identifier
@@ -52,6 +53,7 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - Event-driven immediate-mode UI framework
 - Style & Layout animations
 - Optimized rounded corners
+- Easily switchable UI fonts  
 
 **Network/Server related:**
 - Concurrent server **written in C**
@@ -65,6 +67,16 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - Offline delivery
 - Server acts only as an event router
 - All event **storage is deleted immediately** after the client receives it
+
+**MLS related:**
+- MLS implementation written in C, implementing a tested subset of RFC 9420 
+- Efficient and correct TreeKEM implementation
+- TreeKEM Add/Remove/Update proposals & group commit path
+- Secret Tree implementation with persisted ratchets
+- Protected Welcome messages
+- Uses the MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ciphersuite
+- Securely persisted MLS session state
+- Extensive test vectors, comparing against [cisco/mlspp](https://github.com/cisco/mlspp/tree/main)
 
 ## Build & Run
 
@@ -90,6 +102,8 @@ cargo run
 For native builds, run `./scripts/build.sh` from the project root.
 Native programs link `libfaith_client.a` and `libfaith_mls.a` in the same
 linker group, followed by `libfaith_proto.a`.
+
+### Running MLS tests
 Run the MLS interoperability vectors with an external MLSpp checkout.
 
 ```console
