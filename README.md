@@ -36,6 +36,7 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - **Fully customize the application** including the font, theme, corner rounding & much more
 - Zoom the UI dynamically with high performance
 - Use the *Quickshell* for fuzzy finding and running actions
+- Easily switchable UI fonts  
     
 **UI (low level) related:**
 - X11/Wayland windowing backend
@@ -50,7 +51,6 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - Event-driven immediate-mode UI framework
 - Style & Layout animations
 - Optimized rounded corners
-- Easily switchable UI fonts  
 
 **Network/Server related:**
 - Concurrent server **written in C**
