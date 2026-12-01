@@ -21,6 +21,16 @@
 #define FAITH_MLS_JOIN_KEYS_MAX 64
 #define FAITH_MLS_STORE_MAX     (64u * 1024u * 1024u)
 
+#define FAITH_MLS_PENDING_ECHOES_MAX 64u
+
+typedef struct {
+  faith_conversation_id_t id;
+  uint64_t                epoch;
+  uint8_t                 digest[FAITH_MLS_KEY_SIZE];
+  size_t                  size;
+  uint8_t                 data[];
+} faith_mls_echo_t;
+
 typedef struct {
   uint8_t              ref[FAITH_MLS_KEYPACKAGE_REF_SIZE];
   faith_mls_join_key_t key;
@@ -93,6 +103,9 @@ struct faith_mls_sessions {
   char                    store_path[PATH_MAX];
   uint8_t                 store_key[32];
   bool                    store_enabled;
+  char                    username[FAITH_USERNAME_MAX + 1];
+  faith_mls_echo_t       *echoes[FAITH_MLS_PENDING_ECHOES_MAX];
+  size_t                  next_echo;
 };
 
 static faith_mls_session_t *_mls_session_find(faith_mls_sessions_t *sessions,
@@ -136,6 +149,22 @@ static faith_status_code_t
 _mls_session_defer_group(faith_mls_session_t        *session,
                          const faith_group_packet_t *packet,
                          const faith_auth_id_t *targets, size_t target_count);
+static faith_mls_echo_t             **
+_mls_session_find_echo(faith_mls_sessions_t          *sessions,
+                                   const faith_conversation_id_t *id, uint64_t epoch,
+                                   const uint8_t digest[FAITH_MLS_KEY_SIZE]);
+static void _mls_session_free_echo(faith_mls_echo_t *echo);
+static faith_status_code_t _mls_session_application_send(
+    faith_mls_sessions_t *sessions, faith_mls_session_t *session,
+    faith_client_t *client, const faith_mls_application_t *application);
+static faith_status_code_t _mls_session_announce(faith_mls_sessions_t *sessions,
+                                                 faith_mls_session_t  *session,
+                                                 faith_client_t       *client);
+static faith_status_code_t
+_mls_session_application_data(const faith_mls_session_t         *session,
+                              const faith_mls_private_content_t *content,
+                              const faith_mls_application_t     *application,
+                              uint8_t *out, size_t cap, size_t *size);
 static faith_status_code_t _mls_session_now(uint64_t *out);
 static bool _mls_session_roster_has(const faith_group_packet_t *packet,
                                     const faith_auth_id_t      *auth);
@@ -555,6 +584,152 @@ _mls_session_defer_group(faith_mls_session_t        *session,
   return FAITH_OK;
 }
 
+static faith_mls_echo_t **
+_mls_session_find_echo(faith_mls_sessions_t          *sessions,
+                       const faith_conversation_id_t *id, uint64_t epoch,
+                       const uint8_t digest[FAITH_MLS_KEY_SIZE]) {
+  for (size_t i = 0; i < FAITH_MLS_PENDING_ECHOES_MAX; i++) {
+    faith_mls_echo_t *echo = sessions->echoes[i];
+    if (echo && echo->epoch == epoch &&
+        !memcmp(echo->id.bytes, id->bytes, sizeof(id->bytes)) &&
+        !memcmp(echo->digest, digest, sizeof(echo->digest)))
+      return &sessions->echoes[i];
+  }
+
+  return NULL;
+}
+
+static void _mls_session_free_echo(faith_mls_echo_t *echo) {
+  if (echo)
+    OPENSSL_clear_free(echo, sizeof(*echo) + echo->size);
+}
+
+static faith_status_code_t _mls_session_application_send(
+    faith_mls_sessions_t *sessions, faith_mls_session_t *session,
+    faith_client_t *client, const faith_mls_application_t *application) {
+  faith_mls_echo_t             *echo = NULL;
+  uint8_t                       encoded[FH_MLS_APPLICATION_MAX];
+  size_t                        size = 0;
+  faith_mls_buffer_t            wire;
+  faith_mls_application_state_t state = session->group.application;
+  faith_status_code_t           _fh_result = FAITH_OK;
+  _FH_CHECK_DEFER(faith_mls_application_encode(encoded, sizeof(encoded), &size,
+                                               application));
+  _FH_CHECK_DEFER(faith_mls_private_seal(
+      &session->group, &state, ((faith_mls_span_t){encoded, size}), &wire));
+
+  /* match our exact ciphertext on delivery without keeping its message key */
+  echo = OPENSSL_malloc(sizeof(*echo) + size);
+  if (!echo)
+    _FH_RETURN_DEFER(FAITH_ERR_NOMEM);
+
+  echo->size = size;
+  echo->id = session->id;
+  echo->epoch = session->group.epoch;
+  memcpy(echo->data, encoded, size);
+  _FH_CHECK_DEFER(faith_mls_digest(wire.data, wire.size, echo->digest));
+
+  /* save the new generation before a ciphertext can leave this device */
+  session->group.application = state;
+  _FH_CHECK_DEFER(_mls_session_save_locked(sessions));
+
+  const faith_mls_message_wrapper_t wrapper = {.conversation_id = session->id,
+                                               .message = wire.data,
+                                               .message_size = wire.size};
+  if (application->kind == FAITH_MLS_APPLICATION_CHAT)
+    _FH_CHECK_DEFER(_faith_client_send_mls_chat(client, &wrapper));
+  else
+    _FH_CHECK_DEFER(
+        faith_mls_send(client, FAITH_COMMAND_MLS_APPLICATION, &wrapper));
+
+  _mls_session_free_echo(sessions->echoes[sessions->next_echo]);
+  sessions->echoes[sessions->next_echo] = echo;
+  sessions->next_echo =
+      (sessions->next_echo + 1) % FAITH_MLS_PENDING_ECHOES_MAX;
+  echo = NULL;
+
+defer:
+  _mls_session_free_echo(echo);
+  OPENSSL_cleanse(encoded, size);
+  OPENSSL_cleanse(&state, sizeof(state));
+
+  return _fh_result;
+}
+
+static faith_status_code_t _mls_session_announce(faith_mls_sessions_t *sessions,
+                                                 faith_mls_session_t  *session,
+                                                 faith_client_t       *client) {
+  const uint64_t epoch = session->group.epoch + 1;
+  if (!session->disclose_username || !sessions->username[0] || epoch <= 1 ||
+      session->group.tree.leaf_count == 1 ||
+      !faith_mls_group_active(&session->group) ||
+      session->ready_epoch != epoch || session->announced_epoch == epoch ||
+      session->announcing_epoch == epoch)
+    return FAITH_OK;
+
+  faith_mls_application_t application = {
+      .kind = FAITH_MLS_APPLICATION_USERNAME,
+      .text = (const uint8_t *)sessions->username,
+      .text_size = strlen(sessions->username)};
+  _FH_CHECK_RETURN(
+      _mls_session_application_send(sessions, session, client, &application));
+  session->announcing_epoch = epoch;
+
+  return FAITH_OK;
+}
+
+static faith_status_code_t
+_mls_session_application_data(const faith_mls_session_t         *session,
+                              const faith_mls_private_content_t *content,
+                              const faith_mls_application_t     *application,
+                              uint8_t *out, size_t cap, size_t *size) {
+  faith_auth_id_t sender;
+  _FH_CHECK_RETURN(_mls_session_leaf_auth(
+      &session->group.tree.leaves[content->sender], &sender));
+  size_t pos = 0;
+  if (application->kind == FAITH_MLS_APPLICATION_USERNAME) {
+    const uint8_t name_size = application->text_size;
+    FAITH_APPEND_RETURN(out, cap, pos, session->id.bytes,
+                        sizeof(session->id.bytes));
+    FAITH_APPEND_RETURN(out, cap, pos, sender.bytes, sizeof(sender.bytes));
+    FAITH_APPEND_RETURN(out, cap, pos, &name_size, 1);
+    FAITH_APPEND_RETURN(out, cap, pos, application->text, name_size);
+    *size = pos;
+
+    return FAITH_OK;
+  }
+
+  if (!application->sent_at_ms || application->sent_at_ms > INT64_MAX)
+    return FAITH_ERR_INVALID;
+
+  faith_group_packet_t packet = {.format = FAITH_GROUP_PLAINTEXT_V1,
+                                 .kind = FAITH_GROUP_MESSAGE,
+                                 .revision = session->group.epoch,
+                                 .text = application->text,
+                                 .text_size = application->text_size};
+  memcpy(packet.conversation_id, session->id.bytes,
+         sizeof(packet.conversation_id));
+  memcpy(packet.message_id, application->message_id, sizeof(packet.message_id));
+  for (size_t i = 0; i < session->group.tree.leaf_count; i++) {
+    const faith_mls_leaf_t *leaf = &session->group.tree.leaves[i];
+    if (leaf->size) {
+      _FH_CHECK_RETURN(
+          _mls_session_leaf_auth(leaf, &packet.members[packet.n_members]));
+      packet.n_members++;
+    }
+  }
+
+  FAITH_APPEND_RETURN(out, cap, pos, sender.bytes, sizeof(sender.bytes));
+  size_t packet_size;
+  _FH_CHECK_RETURN(
+      faith_group_encode(out + pos, cap - pos, &packet_size, &packet));
+  pos += packet_size;
+  FAITH_ENCODE_U64_BE_RETURN(out, cap, pos, application->sent_at_ms);
+  *size = pos;
+
+  return FAITH_OK;
+}
+
 static faith_status_code_t _mls_session_now(uint64_t *out) {
   time_t now = time(NULL);
   if (!out || now < 0)
@@ -575,22 +750,14 @@ static bool _mls_session_roster_has(const faith_group_packet_t *packet,
 
 static faith_status_code_t _mls_session_leaf_auth(const faith_mls_leaf_t *leaf,
                                                   faith_auth_id_t        *out) {
-  if (!leaf || !out || leaf->credential_offset > leaf->size ||
+  if (!leaf || !out || leaf->size > sizeof(leaf->wire) ||
+      leaf->credential_size != FAITH_MLS_CREDENTIAL_IDENTITY_SIZE ||
+      leaf->credential_offset > leaf->size ||
       leaf->credential_size > leaf->size - leaf->credential_offset)
     return FAITH_ERR_INVALID;
 
-  const uint8_t *credential = leaf->wire + leaf->credential_offset;
-  size_t         offset = 0;
-  uint16_t       type;
-  FAITH_DECODE_U16_BE_RETURN(credential, leaf->credential_size, offset, type);
-  const uint8_t *identity;
-  size_t         identity_size;
-  FAITH_DECODE_MLS_VECTOR_RETURN(credential, leaf->credential_size, offset,
-                                 identity, identity_size);
-  if (type != 1 || identity_size != FAITH_MLS_CREDENTIAL_IDENTITY_SIZE)
-    return FAITH_ERR_INVALID;
+  memcpy(out->bytes, leaf->wire + leaf->credential_offset, sizeof(out->bytes));
 
-  memcpy(out->bytes, identity, FAITH_AUTH_ID_SIZE);
   return FAITH_OK;
 }
 
@@ -1279,6 +1446,247 @@ _faith_mls_sessions_enable(faith_mls_sessions_t          *sessions,
   return rc;
 }
 
+bool _faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
+                                 const faith_conversation_id_t *conversation) {
+  pthread_mutex_lock(&sessions->lock);
+  const faith_mls_session_t *session =
+      _mls_session_find(sessions, conversation, false);
+  const bool enabled = session && session->enabled;
+  pthread_mutex_unlock(&sessions->lock);
+
+  return enabled;
+}
+
+faith_status_code_t
+_faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
+                                 const char           *username) {
+  size_t size = username ? strnlen(username, FAITH_USERNAME_MAX + 1) : 0;
+  if (!sessions || !faith_username_valid(username, size))
+    return FAITH_ERR_INVALID;
+
+  pthread_mutex_lock(&sessions->lock);
+  if (size)
+    memcpy(sessions->username, username, size);
+
+  sessions->username[size] = 0;
+  pthread_mutex_unlock(&sessions->lock);
+
+  return FAITH_OK;
+}
+
+faith_status_code_t _faith_mls_sessions_epoch_ready(
+    faith_mls_sessions_t *sessions, faith_client_t *client,
+    const faith_conversation_id_t *conversation, uint64_t epoch, bool *ready) {
+  *ready = false;
+  pthread_mutex_lock(&sessions->lock);
+  faith_mls_session_t *session =
+      _mls_session_find(sessions, conversation, false);
+  faith_status_code_t rc = FAITH_OK;
+  if (session && session->enabled && faith_mls_group_active(&session->group) &&
+      session->group.epoch == epoch) {
+    session->ready_epoch = epoch + 1;
+    rc = _mls_session_save_locked(sessions);
+    if (rc == FAITH_OK)
+      rc = _mls_session_announce(sessions, session, client);
+
+    if (rc == FAITH_OK)
+      rc = _mls_session_process_queued(sessions, session, client);
+
+    if (rc == FAITH_OK)
+      rc = _mls_session_finish_pending_group(sessions, session, client);
+
+    *ready = rc == FAITH_OK && !session->pending_commit;
+  }
+
+  pthread_mutex_unlock(&sessions->lock);
+
+  return rc;
+}
+
+faith_status_code_t _faith_mls_sessions_deliver(
+    faith_mls_sessions_t *sessions, faith_client_t *client,
+    const faith_group_packet_t *packet, const faith_auth_id_t *targets,
+    size_t count, bool *handled) {
+  faith_conversation_id_t conversation;
+  memcpy(conversation.bytes, packet->conversation_id,
+         sizeof(conversation.bytes));
+
+  pthread_mutex_lock(&sessions->lock);
+  faith_mls_session_t *session =
+      _mls_session_find(sessions, &conversation, false);
+  *handled = session && session->enabled;
+  faith_status_code_t rc = FAITH_OK;
+  if (!*handled)
+    goto done;
+
+  if (packet->format != FAITH_GROUP_PLAINTEXT_V1 || !packet->n_members ||
+      count != packet->n_members || count > FAITH_GROUP_MAX_MEMBERS) {
+    rc = FAITH_ERR_INVALID;
+    goto done;
+  }
+
+  if (session->active && !faith_mls_group_active(&session->group)) {
+    rc = FAITH_ERR_UNAUTHORIZED;
+    goto done;
+  }
+
+  if (!session->active || session->pending_commit ||
+      session->ready_epoch != session->group.epoch + 1) {
+    rc = FAITH_ERR_INCOMPLETE;
+    goto done;
+  }
+
+  size_t members = 0;
+  for (size_t i = 0; i < session->group.tree.leaf_count; i++) {
+    const faith_mls_leaf_t *leaf = &session->group.tree.leaves[i];
+    if (!leaf->size)
+      continue;
+
+    faith_auth_id_t auth;
+    rc = _mls_session_leaf_auth(leaf, &auth);
+    if (rc != FAITH_OK)
+      goto done;
+
+    bool target = false;
+    for (size_t j = 0; j < count; j++)
+      if (faith_client_id_equal(auth, targets[j]))
+        target = true;
+
+    if (!target || !_mls_session_roster_has(packet, &auth)) {
+      rc = FAITH_ERR_INCOMPLETE;
+      goto done;
+    }
+
+    members++;
+  }
+
+  if (members != count) {
+    rc = FAITH_ERR_INCOMPLETE;
+    goto done;
+  }
+
+  struct timespec now;
+  if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec <= 0) {
+    rc = FAITH_ERR_IO;
+    goto done;
+  }
+
+  faith_mls_application_t application = {
+      .kind = FAITH_MLS_APPLICATION_CHAT,
+      .sent_at_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000,
+      .text = packet->text,
+      .text_size = packet->text_size};
+  memcpy(application.message_id, packet->message_id,
+         sizeof(application.message_id));
+  rc = _mls_session_application_send(sessions, session, client, &application);
+
+done:
+  pthread_mutex_unlock(&sessions->lock);
+
+  return rc;
+}
+
+faith_status_code_t _faith_mls_sessions_application_event(
+    faith_mls_sessions_t *sessions, faith_client_t *client, uint64_t sequence,
+    const faith_mls_message_wrapper_t *wrapper, bool *handled) {
+  *handled = false;
+  pthread_mutex_lock(&sessions->lock);
+  faith_mls_session_t *session =
+      _mls_session_find(sessions, &wrapper->conversation_id, false);
+  faith_status_code_t rc = FAITH_OK;
+  if (session && session->enabled && faith_mls_group_active(&session->group)) {
+    faith_mls_private_content_t   content;
+    faith_mls_application_state_t state;
+    faith_mls_span_t        wire = {wrapper->message, wrapper->message_size};
+    faith_mls_application_t application;
+    uint8_t        data[FAITH_GROUP_EVENT_SENDER_SIZE + FAITH_GROUP_MAX_PACKET +
+                 FAITH_GROUP_EVENT_TIMESTAMP_SIZE];
+    size_t         size = 0;
+    uint8_t        digest[FAITH_MLS_KEY_SIZE];
+    const uint64_t epoch = session->group.epoch;
+    faith_mls_echo_t **slot = NULL;
+    rc = faith_mls_digest(wire.data, wire.size, digest);
+    if (rc == FAITH_OK)
+      slot = _mls_session_find_echo(sessions, &wrapper->conversation_id, epoch,
+                                    digest);
+
+    const bool own_echo = slot != NULL;
+    if (own_echo) {
+      content.sender = session->group.local.leaf;
+      content.size = (*slot)->size;
+      memcpy(content.data, (*slot)->data, content.size);
+    } else {
+      state = session->group.application;
+      rc = faith_mls_private_open(&session->group, &state, wire, &content);
+    }
+
+    if (rc == FAITH_OK)
+      rc = faith_mls_application_decode(content.data, content.size,
+                                        &application);
+
+    if (rc == FAITH_OK)
+      rc = _mls_session_application_data(session, &content, &application, data,
+                                         sizeof(data), &size);
+
+    if (rc == FAITH_OK) {
+      *handled = true;
+      const uint32_t type = application.kind == FAITH_MLS_APPLICATION_CHAT
+                                ? FAITH_CLIENT_AUTHENTICATED_CHAT_EVENT
+                                : FAITH_EVENT_CONVERSATION_USERNAMES;
+      const uint32_t local_leaf = session->group.local.leaf;
+      const uint64_t saved_generation =
+          session->group.application.ratchets[local_leaf].generation;
+      const bool announced =
+          own_echo && type == FAITH_EVENT_CONVERSATION_USERNAMES;
+
+      /* the app can send from its store callback, so let it run unlocked */
+      pthread_mutex_unlock(&sessions->lock);
+      rc = _faith_client_publish_mls_application(
+          client, &wrapper->conversation_id, sequence, type, data, size);
+      pthread_mutex_lock(&sessions->lock);
+
+      if (rc == FAITH_OK) {
+        session = _mls_session_find(sessions, &wrapper->conversation_id, false);
+        if (own_echo) {
+          slot = _mls_session_find_echo(sessions, &wrapper->conversation_id,
+                                        epoch, digest);
+          if (slot) {
+            _mls_session_free_echo(*slot);
+            *slot = NULL;
+          }
+        } else {
+          if (saved_generation !=
+              session->group.application.ratchets[local_leaf].generation) {
+            state = session->group.application;
+            rc =
+                faith_mls_private_open(&session->group, &state, wire, &content);
+          }
+
+          if (rc == FAITH_OK)
+            session->group.application = state;
+        }
+
+        if (announced)
+          session->announced_epoch = epoch + 1;
+
+        rc = !own_echo || announced ? _mls_session_save_locked(sessions)
+                                    : FAITH_OK;
+      }
+    } else {
+      /* a bad application frame should not stop the rest of the event stream */
+      rc = FAITH_OK;
+    }
+
+    OPENSSL_cleanse(data, size);
+    OPENSSL_cleanse(&content, sizeof(content));
+    OPENSSL_cleanse(&state, sizeof(state));
+  }
+
+  pthread_mutex_unlock(&sessions->lock);
+
+  return rc;
+}
+
 void _faith_mls_sessions_destroy(faith_mls_sessions_t *sessions) {
   if (!sessions)
     return;
@@ -1292,7 +1700,9 @@ void _faith_mls_sessions_destroy(faith_mls_sessions_t *sessions) {
                     sessions->join_key_count * sizeof(*sessions->join_keys));
     free(sessions->join_keys);
   }
-  OPENSSL_cleanse(sessions->store_key, sizeof(sessions->store_key));
+  for (size_t i = 0; i < FAITH_MLS_PENDING_ECHOES_MAX; i++)
+    _mls_session_free_echo(sessions->echoes[i]);
+
   pthread_mutex_destroy(&sessions->lock);
   OPENSSL_cleanse(sessions, sizeof(*sessions));
   free(sessions);
