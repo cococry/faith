@@ -326,7 +326,7 @@ pub struct Event {
     pub kind: EventKind,
     pub value0: u64,
     pub value1: u64,
-    pub ids: [Id; 3],
+    pub ids: [Id; 2],
     pub message: String,
     pub data: Vec<u8>,
 }
@@ -653,7 +653,7 @@ impl Client {
             kind,
             value0: raw.value0,
             value1: raw.value1,
-            ids: [Id(raw.value0_128), Id(raw.value1_128), Id(raw.value2_128)],
+            ids: [Id(raw.value0_128), Id(raw.value1_128)],
             message: String::from_utf8_lossy(&bytes).into_owned(),
             data,
         }))

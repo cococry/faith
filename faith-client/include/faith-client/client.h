@@ -9,34 +9,30 @@
 
 #define FAITH_CLIENT_COMMAND_TIMEOUT 10000 // 10 seconds
 
-#define FAITH_EVENT_TYPES(X)                                                   \
-  X(FAITH_EVENT_NONE, 0)                                                       \
-  X(FAITH_EVENT_CONNECTING, 1)                                                 \
-  X(FAITH_EVENT_CONNECTED, 2)                                                  \
-  X(FAITH_EVENT_DISCONNECTED, 3)                                               \
-  X(FAITH_EVENT_PONG, 4)                                                       \
-  X(FAITH_EVENT_ERROR, 5)                                                      \
-  X(FAITH_EVENT_MESSAGE_RECEIVED, 6)                                           \
-  X(FAITH_EVENT_DEVICE_AUTH_PENDING, 7)                                        \
-  X(FAITH_EVENT_DEVICE_LINK_REQUEST, 8)                                        \
-  X(FAITH_EVENT_DEVICE_AUTH_RESPONSE_ACK, 9)                                   \
-  X(FAITH_EVENT_DEVICE_AUTH_RESPONSE_FAILED, 10)                               \
-  X(FAITH_EVENT_DEVICE_LINK_CANCELLED, 11)                                     \
-  X(FAITH_EVENT_AUTHORIZED, 12)                                                \
-  X(FAITH_EVENT_SERVER_DISCONNECT, 13)                                         \
-  X(FAITH_EVENT_COMMAND_RESULT, 14)                                            \
-  X(FAITH_EVENT_COMMAND_FAILED, 15)                                            \
-  X(FAITH_EVENT_CONVERSATION_READY, 16)                                        \
-  X(FAITH_EVENT_GROUP_RECEIVED, 17)                                            \
-  X(FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED, 18)                             \
-  X(FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED, 19)                            \
-  X(FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED, 20)                           \
-  X(FAITH_EVENT_MLS_RECEIVED, 21)
-
 typedef enum {
-#define X(name, value) name = value,
-  FAITH_EVENT_TYPES(X)
-#undef X
+  FAITH_EVENT_NONE = 0,
+  FAITH_EVENT_CONNECTING = 1,
+  FAITH_EVENT_CONNECTED = 2,
+  FAITH_EVENT_DISCONNECTED = 3,
+  FAITH_EVENT_PONG = 4,
+  FAITH_EVENT_ERROR = 5,
+  FAITH_EVENT_MESSAGE_RECEIVED = 6,
+  FAITH_EVENT_DEVICE_AUTH_PENDING = 7,
+  FAITH_EVENT_DEVICE_LINK_REQUEST = 8,
+  FAITH_EVENT_DEVICE_AUTH_RESPONSE_ACK = 9,
+  FAITH_EVENT_DEVICE_AUTH_RESPONSE_FAILED = 10,
+  FAITH_EVENT_DEVICE_LINK_CANCELLED = 11,
+  FAITH_EVENT_AUTHORIZED = 12,
+  FAITH_EVENT_SERVER_DISCONNECT = 13,
+  FAITH_EVENT_COMMAND_RESULT = 14,
+  FAITH_EVENT_COMMAND_FAILED = 15,
+  FAITH_EVENT_CONVERSATION_READY = 16,
+  FAITH_EVENT_GROUP_RECEIVED = 17,
+  FAITH_EVENT_CONVERSATION_REQUEST_RECEIVED = 18,
+  FAITH_EVENT_CONVERSATION_RESPONSE_RECEIVED = 19,
+  FAITH_EVENT_CONVERSATION_USERNAMES_RECEIVED = 20,
+  FAITH_EVENT_MLS_RECEIVED = 21,
+  FAITH_EVENT_CONVERSATION_WRITABLE = 22,
 } faith_event_type_t;
 
 typedef struct faith_client faith_client_t;
@@ -65,7 +61,6 @@ typedef struct {
   const char *ca_file;
   int         insecure_skip_verify;
 
-  uint16_t                    proto_ver;
   faith_client_store_event_fn store_event;
   void                       *store_event_context;
 
@@ -83,7 +78,6 @@ typedef struct {
 
   uint8_t value0_128[16];
   uint8_t value1_128[16];
-  uint8_t value2_128[16];
 
   char message[256];
 
@@ -107,16 +101,6 @@ faith_status_code_t faith_client_next_event(faith_client_t *client,
                                             faith_event_t  *out);
 
 faith_status_code_t faith_client_free_event(faith_event_t *ev);
-
-faith_status_code_t
-faith_client_approve_pending_device_auth(faith_client_t *client);
-
-faith_status_code_t
-faith_client_deny_pending_device_auth(faith_client_t *client);
-
-faith_status_code_t faith_client_reconnect(faith_client_t *client);
-
-const char *faith_event_name(faith_event_type_t ev);
 
 /* Without store_event, events are delivered to the application without ACK.
  * Call this only after durably applying every event through sequence. For
@@ -155,18 +139,6 @@ faith_status_code_t faith_client_request_conversation_with_options(
     faith_client_t *client, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *recipient, bool force_username_disclosure,
     bool disclose_username, bool mls);
-
-faith_status_code_t faith_client_respond_conversation(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *requester, bool accepted);
-
-/* For a forced request, pass its policy flag and leave disclose_username false.
- * For an optional request, disclose_username is signed along with acceptance.
- */
-faith_status_code_t faith_client_respond_conversation_with_policy(
-    faith_client_t *client, const faith_conversation_id_t *conversation,
-    const faith_auth_id_t *requester, bool accepted,
-    bool force_username_disclosure, bool disclose_username);
 
 /* Pass the flags from the received request (value1) or its stored event.
  * If the request uses MLS, C offers a KeyPackage after acceptance succeeds.

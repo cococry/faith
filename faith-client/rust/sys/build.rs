@@ -67,7 +67,7 @@ fn main() {
         .clang_arg(format!("-I{}", root.join("third_party").display()))
         .allowlist_function("faith_client_.*")
         .allowlist_function("faith_mls_.*")
-        .allowlist_function("faith_(event_name|group_.*|random_bytes)")
+        .allowlist_function("faith_(group_.*|random_bytes)")
         .allowlist_type("faith_.*")
         .allowlist_var("FAITH_.*")
         .prepend_enum_name(false)

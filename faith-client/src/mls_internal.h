@@ -25,11 +25,6 @@ faith_status_code_t _faith_client_mls_keypackage_export(
     faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
     uint8_t *out, size_t cap, size_t *out_size);
 
-faith_status_code_t
-_faith_client_mls_join_key_get(faith_client_t *client,
-                               const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
-                               faith_mls_join_key_t *out);
-
 faith_status_code_t _faith_client_mls_keypackage_discard(
     faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
 
