@@ -24,6 +24,7 @@ fn main() {
         client.join("src"),
         client.join("include"),
         mls.join("src"),
+        mls.join("include"),
         proto.join("src"),
         proto.join("include"),
     ] {
@@ -36,7 +37,7 @@ fn main() {
         .include(proto.join("include"))
         .include(proto.join("include/faith-proto"))
         .include(root.join("third_party"))
-        .include(mls.join("src"))
+        .include(mls.join("include"))
         .flag_if_supported("-std=gnu11")
         .flag_if_supported("-Wno-unused-function");
     let mut mls_build = native.clone();

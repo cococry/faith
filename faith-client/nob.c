@@ -121,7 +121,7 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 #endif
 
   nob_cmd_append(&cmd, "-Iinclude", "-I../third_party/",
-                 "-I" FAITH_PROTO_INCLUDE, "-I" FAITH_MLS_ROOT "src",
+                 "-I" FAITH_PROTO_INCLUDE, "-I" FAITH_MLS_ROOT "include",
                  "-c", source, "-o", object);
 
   if (!nob_cmd_run(&cmd, .async = procs, .max_procs = 0)) {

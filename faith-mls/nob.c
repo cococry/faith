@@ -33,8 +33,8 @@ static bool _nob_build(void) {
     nob_cmd_append(&cmd, "-fPIC");
 #endif
 
-    nob_cmd_append(&cmd, "-I../faith-client/include", "-I../faith-proto/include",
-                   "-I../third_party", "-c",
+    nob_cmd_append(&cmd, "-Iinclude", "-I../faith-client/include",
+                   "-I../faith-proto/include", "-I../third_party", "-c",
                    nob_temp_sprintf("src/%s.c", modules[i]), "-o",
                    nob_temp_sprintf(OBJECT_FOLDER "%s.o", modules[i]));
 
