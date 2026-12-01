@@ -2098,6 +2098,24 @@ fn navigation(
         hit_padding: 8.0,
         ..ui.style()
     });
+    let chats_selected = app.page.is_chat();
+
+    if icon(
+        ui,
+        gpu,
+        "nav-chats",
+        if chats_selected {
+            CHATS_SELECTED
+        } else {
+            CHATS
+        },
+        chats_selected,
+        "Conversations",
+    )? {
+        action = Action::Chats;
+    }
+
+    ui.set_position(16.0, 144.0);
     let accounts_selected = matches!(
         app.page,
         Page::Accounts | Page::Create | Page::CreateUsername
@@ -2118,24 +2136,6 @@ fn navigation(
         action = Action::Choose;
     }
 
-    ui.set_position(16.0, 144.0);
-
-    let chats_selected = app.page.is_chat();
-
-    if icon(
-        ui,
-        gpu,
-        "nav-chats",
-        if chats_selected {
-            CHATS_SELECTED
-        } else {
-            CHATS
-        },
-        chats_selected,
-        "Conversations",
-    )? {
-        action = Action::Chats;
-    }
     ui.set_position(16.0, 200.0);
     let contacts_selected = matches!(app.page, Page::Contacts(_));
 

@@ -200,7 +200,7 @@ impl Default for Settings {
             font: None,
             rounded_corners: true,
             animations: true,
-            layout_morphing: true,
+            layout_morphing: false,
             morph_duration_ms: crate::ui::animation::MORPH_DURATION.as_millis() as u32,
             morph_curve: Curve::Cubic,
             morph_strength: 50,
@@ -249,14 +249,17 @@ mod tests {
     }
 
     #[test]
-    fn layout_morphing_defaults_on_and_persists_independently() {
+    fn layout_morphing_defaults_off_and_persists_independently() {
+        assert!(!Settings::default().layout_morphing);
         let mut settings: Settings = serde_json::from_str("{}").unwrap();
-        assert!(settings.layout_morphing);
-        settings.animations = true;
-        settings.layout_morphing = false;
+        assert!(settings.animations);
+        assert!(!settings.layout_morphing);
+
+        settings.animations = false;
+        settings.layout_morphing = true;
         let saved = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&saved).unwrap();
-        assert!(restored.animations);
-        assert!(!restored.layout_morphing);
+        assert!(!restored.animations);
+        assert!(restored.layout_morphing);
     }
 }

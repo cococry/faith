@@ -1182,21 +1182,22 @@ pub fn conversation(
     ui.div_end();
     let header = ui.position().1 + 10.0;
 
-    let bottom = (height - bottom_inset(ui, app, 18.0)).max(0.0);
-    let send_width = 44.0_f32.min(inner_width);
-    let input_width = (inner_width - send_width - 8.0).max(1.0);
+    let bottom = (height - bottom_inset(ui, app, 10.0)).max(0.0);
+    let composer_margin = 12.0;
+    let composer_width = (width - 2.0 * composer_margin).max(1.0);
     let composer_id = app.chat.composer_id(chat.id);
     let composer_style = Style {
         radius: 22.0,
-        padding: 12.0,
+        padding: 8.0,
         margin: 0.0,
         ..input_style(ui, app.chat.submission.is_none())
     };
     ui.push_style(composer_style);
-    let composer_height = ui.composer_height(&composer_id, input_width, (bottom - header) * 0.45);
+    let composer_height =
+        ui.composer_height(&composer_id, composer_width, (bottom - header) * 0.45);
     ui.pop_style();
     let composer_height = composer_height?;
-    let composer = (bottom - 3.0 - composer_height).max(header);
+    let composer = (bottom - composer_height).max(header);
     let clipboard_position = show_clipboard.then_some([20.0, (composer - 24.0).max(0.0)]);
     let history_bottom = clipboard_position.map_or(composer, |position| position[1]);
     let history = (history_bottom - header - 9.0).max(0.0);
@@ -1214,7 +1215,14 @@ pub fn conversation(
         };
     }
 
-    panel(ui, 20.0, composer, input_width, composer_height, false)?;
+    panel(
+        ui,
+        composer_margin,
+        composer,
+        composer_width,
+        composer_height,
+        false,
+    )?;
     ui.push_style(composer_style);
     ui.push_sizing(None, Some(composer_height));
     let body = ui.composer(gpu, &composer_id);
@@ -1222,23 +1230,8 @@ pub fn conversation(
     ui.pop_style();
     end_panel(ui);
     let body = body?;
-    ui.set_position(28.0 + input_width, composer + composer_height - 44.0);
-    ui.push_sizing(Some(send_width), Some(44.0));
-    let can_send = ready(app) && !body.trim().is_empty();
-    ui.push_style(Style {
-        font_size: 18,
-        radius: 22.0,
-        padding: 0.0,
-        background: Some(ui.theme().primary),
-        color: ui.theme().primary_text,
-        enabled: can_send,
-        ..ui.style()
-    });
-    let send = ui.icon_button(gpu, "chat-send", "")?;
-    ui.pop_style();
-    ui.pop_sizing();
 
-    if can_send && (send || ui.input_submitted(&composer_id)) {
+    if ui.input_submitted(&composer_id) && ready(app) && !body.trim().is_empty() {
         action = Action::SendMessage { id: chat.id, body };
     }
 

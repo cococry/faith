@@ -504,7 +504,7 @@ impl Framework {
             theme_transition: None,
             theme_animating: false,
             animations: true,
-            layout_morphing: true,
+            layout_morphing: false,
             morph_duration: MORPH_DURATION,
             morph_curve: Curve::Cubic,
             morph_strength: 0.5,
