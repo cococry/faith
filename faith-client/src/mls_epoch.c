@@ -202,9 +202,15 @@ faith_mls_public_header_encode(const faith_mls_public_header_t *header,
       (header->type != 2 && header->type != 3))
     return FAITH_ERR_INVALID;
 
+  return faith_mls_frame_encode(1, header, out);
+}
+
+faith_status_code_t
+faith_mls_frame_encode(uint16_t format, const faith_mls_public_header_t *header,
+                       faith_mls_buffer_t *out) {
   FAITH_ENCODE_U16_BE_RETURN(out->data, sizeof(out->data), out->size,
                              FAITH_MLS_VERSION);
-  FAITH_ENCODE_U16_BE_RETURN(out->data, sizeof(out->data), out->size, 1);
+  FAITH_ENCODE_U16_BE_RETURN(out->data, sizeof(out->data), out->size, format);
   _FH_CHECK_RETURN(faith_mls_put_vector(out->data, sizeof(out->data),
                                         &out->size, header->group_id.data,
                                         header->group_id.size));

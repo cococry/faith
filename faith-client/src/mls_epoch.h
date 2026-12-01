@@ -59,6 +59,10 @@ faith_mls_interim_hash(faith_mls_span_t confirmed,
                        uint8_t          out[FAITH_MLS_KEY_SIZE]);
 
 faith_status_code_t
+faith_mls_frame_encode(uint16_t format, const faith_mls_public_header_t *header,
+                       faith_mls_buffer_t *out);
+
+faith_status_code_t
 faith_mls_public_header_encode(const faith_mls_public_header_t *header,
                                faith_mls_buffer_t              *out);
 

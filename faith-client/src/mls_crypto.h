@@ -67,3 +67,9 @@ faith_status_code_t faith_mls_aead(bool             seal,
                                    const uint8_t    nonce[FH_MLS_NONCE_SIZE],
                                    faith_mls_span_t input, uint8_t *out,
                                    size_t cap);
+
+faith_status_code_t
+faith_mls_aead_with_aad(bool seal, const uint8_t key[FH_MLS_AEAD_KEY_SIZE],
+                        const uint8_t    nonce[FH_MLS_NONCE_SIZE],
+                        faith_mls_span_t aad, faith_mls_span_t input,
+                        uint8_t *out, size_t cap);

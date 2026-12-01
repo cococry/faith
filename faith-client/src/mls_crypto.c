@@ -221,7 +221,8 @@ faith_status_code_t faith_mls_derive(const uint8_t    key[FAITH_MLS_KEY_SIZE],
   if (!size || size > FAITH_MLS_KEY_SIZE)
     return FAITH_ERR_INVALID;
 
-  faith_mls_buffer_t input = {.size = 0};
+  faith_mls_buffer_t input;
+  input.size = 0;
   uint8_t           *bytes = input.data;
   const uint8_t      block = 1;
   FAITH_ENCODE_U16_BE_RETURN(bytes, sizeof(input.data), input.size, size);
@@ -243,7 +244,8 @@ faith_status_code_t
 faith_mls_sign(const uint8_t secret[FAITH_MLS_KEY_SIZE], const char *label,
                faith_mls_span_t content,
                uint8_t          signature[FAITH_ED25519_SIGNATURE_SIZE]) {
-  faith_mls_buffer_t input = {.size = 0};
+  faith_mls_buffer_t input;
+  input.size = 0;
   _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, content));
 
   EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, secret,
@@ -253,6 +255,7 @@ faith_mls_sign(const uint8_t secret[FAITH_MLS_KEY_SIZE], const char *label,
       key ? faith_gen_signature(key, signature, &size, input.data, input.size)
           : FAITH_ERR_CRYPTO;
   EVP_PKEY_free(key);
+  OPENSSL_cleanse(input.data, input.size);
 
   return rc;
 }
@@ -261,11 +264,15 @@ faith_status_code_t
 faith_mls_verify(const uint8_t key[FAITH_MLS_KEY_SIZE], const char *label,
                  faith_mls_span_t content,
                  const uint8_t    signature[FAITH_ED25519_SIGNATURE_SIZE]) {
-  faith_mls_buffer_t input = {.size = 0};
+  faith_mls_buffer_t input;
+  input.size = 0;
   _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, content));
 
-  return faith_verify_signature_raw_pubkey(
+  faith_status_code_t rc = faith_verify_signature_raw_pubkey(
       key, input.data, input.size, signature, FAITH_ED25519_SIGNATURE_SIZE);
+  OPENSSL_cleanse(input.data, input.size);
+
+  return rc;
 }
 
 faith_status_code_t
@@ -337,7 +344,16 @@ faith_status_code_t faith_mls_aead(bool             seal,
                                    const uint8_t    nonce[FH_MLS_NONCE_SIZE],
                                    faith_mls_span_t input, uint8_t *out,
                                    size_t cap) {
-  if (!input.data || !out || input.size > INT_MAX ||
+  return faith_mls_aead_with_aad(seal, key, nonce, (faith_mls_span_t){0}, input,
+                                 out, cap);
+}
+
+faith_status_code_t
+faith_mls_aead_with_aad(bool seal, const uint8_t key[FH_MLS_AEAD_KEY_SIZE],
+                        const uint8_t    nonce[FH_MLS_NONCE_SIZE],
+                        faith_mls_span_t aad, faith_mls_span_t input,
+                        uint8_t *out, size_t cap) {
+  if (!input.data || !out || input.size > INT_MAX || aad.size > INT_MAX ||
       (!seal && input.size < FH_MLS_TAG_SIZE))
     return FAITH_ERR_INVALID;
 
@@ -353,6 +369,9 @@ faith_status_code_t faith_mls_aead(bool             seal,
   if (ok && !seal)
     ok = EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, FH_MLS_TAG_SIZE,
                              (void *)(input.data + text_size)) == 1;
+
+  if (ok && aad.size)
+    ok = EVP_CipherUpdate(ctx, NULL, &written, aad.data, aad.size) == 1;
 
   if (ok)
     ok = EVP_CipherUpdate(ctx, out, &written, input.data, text_size) == 1 &&
