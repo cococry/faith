@@ -80,7 +80,7 @@ faith_status_code_t faith_mls_credential_identity(faith_client_t *client,
   return FAITH_OK;
 }
 
-void _faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages) {
+void faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages) {
   while (packages) {
     faith_mls_pending_keypackage_t *next = packages->next;
     OPENSSL_cleanse(packages, sizeof(*packages));
@@ -168,7 +168,7 @@ faith_mls_keypackage_create(faith_client_t *client, uint64_t not_before,
   return FAITH_OK;
 
 defer:
-  _faith_mls_keypackages_destroy(pending);
+  faith_mls_keypackages_destroy(pending);
 
   return _fh_result;
 }
@@ -227,7 +227,7 @@ faith_mls_keypackage_offer(faith_client_t                *client,
   return faith_mls_send(client, FAITH_COMMAND_MLS_KEYPACKAGE, &wrapper);
 }
 
-faith_status_code_t _faith_mls_offer_invite_keypackage(
+faith_status_code_t faith_mls_offer_invite_keypackage(
     faith_client_t *client, const faith_conversation_id_t *conversation) {
   time_t now = time(NULL);
 
