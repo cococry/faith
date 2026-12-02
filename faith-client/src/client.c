@@ -1229,7 +1229,7 @@ _client_dispatch_event(faith_client_t               *client,
       faith_conversation_id_t conversation;
       memcpy(conversation.bytes, packet.conversation_id,
              sizeof(conversation.bytes));
-      if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
+      if (faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
         if (client->store_event)
           _FH_CHECK_RETURN(client->store_event(
               client->store_event_context, &client->ident.auth_id,
@@ -1240,7 +1240,7 @@ _client_dispatch_event(faith_client_t               *client,
       }
     }
 
-    _FH_CHECK_RETURN(_faith_mls_sessions_group_event(client->mls_sessions,
+    _FH_CHECK_RETURN(faith_mls_sessions_group_event(client->mls_sessions,
                                                      client, &packet, false));
 
     if (client->store_event) {
@@ -1302,7 +1302,7 @@ _client_dispatch_event(faith_client_t               *client,
         memcpy(conversation.bytes, event->data, sizeof(conversation.bytes));
         memcpy(requester.bytes, event->data + sizeof(conversation.bytes),
                sizeof(requester.bytes));
-        _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+        _FH_CHECK_RETURN(faith_mls_sessions_enable(
             client->mls_sessions, &conversation, &requester, false));
       }
 
@@ -1340,7 +1340,7 @@ _client_dispatch_event(faith_client_t               *client,
 
     faith_conversation_id_t conversation;
     memcpy(conversation.bytes, event->data, sizeof(conversation.bytes));
-    if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
+    if (faith_mls_sessions_enabled(client->mls_sessions, &conversation)) {
       if (client->store_event)
         _FH_CHECK_RETURN(client->store_event(
             client->store_event_context, &client->ident.auth_id,
@@ -1402,7 +1402,7 @@ _client_dispatch_event(faith_client_t               *client,
       return FAITH_ERR_BAD_ENVELOPE;
 
     bool ready = false;
-    _FH_CHECK_RETURN(_faith_mls_sessions_epoch_ready(
+    _FH_CHECK_RETURN(faith_mls_sessions_epoch_ready(
         client->mls_sessions, client, &conversation, epoch, &ready));
     if (client->store_event)
       _FH_CHECK_RETURN(client->store_event(
@@ -1435,12 +1435,12 @@ _client_dispatch_event(faith_client_t               *client,
                                wrapper.message_size);
 
       bool handled;
-      _FH_CHECK_RETURN(_faith_mls_sessions_application_event(
+      _FH_CHECK_RETURN(faith_mls_sessions_application_event(
           client->mls_sessions, client, event->seq_num, &wrapper, &handled));
       if (handled)
         break;
     } else {
-      _FH_CHECK_RETURN(_faith_mls_sessions_message_event(
+      _FH_CHECK_RETURN(faith_mls_sessions_message_event(
           client->mls_sessions, client, event->type, &wrapper));
     }
 
@@ -1718,7 +1718,7 @@ _client_handle_command_result(faith_client_t         *client,
   }
 
   if (cmd.offer_keypackage && res.result == FAITH_COMMAND_RESULT_ACCEPTED) {
-    rc = _faith_mls_offer_invite_keypackage(client, &cmd.conversation);
+    rc = faith_mls_offer_invite_keypackage(client, &cmd.conversation);
 
     if (rc != FAITH_OK)
       return _client_push_event_ex(
@@ -1737,7 +1737,7 @@ _client_handle_hello_ok(faith_client_t *client, faith_envelope_t *envl) {
   if (envl->body_size != 0)
     return FAITH_ERR_BAD_ENVELOPE;
 
-  _FH_CHECK_RETURN(_faith_mls_sessions_reconnect(client->mls_sessions, client));
+  _FH_CHECK_RETURN(faith_mls_sessions_reconnect(client->mls_sessions, client));
 
   _FH_CHECK_RETURN(
       _client_push_event(client, FAITH_EVENT_AUTHORIZED, 0, 0,
@@ -2751,7 +2751,7 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
   }
 
   {
-    _FH_CHECK(_faith_mls_sessions_create(&client->mls_sessions));
+    _FH_CHECK(faith_mls_sessions_create(&client->mls_sessions));
 
     if (_fh_rc != FAITH_OK)
       goto fail_event_fd;
@@ -2773,13 +2773,13 @@ faith_client_t *faith_client_create(const faith_client_config_t *cfg) {
     goto fail_event_fd;
 
   {
-    faith_status_code_t rc = _faith_mls_sessions_storage(
+    faith_status_code_t rc = faith_mls_sessions_storage(
         client->mls_sessions, state_path, client->ident.private_key);
     if (rc != FAITH_OK)
       goto fail_event_fd;
   }
 
-  if (_faith_mls_sessions_set_username(client->mls_sessions, cfg->username) !=
+  if (faith_mls_sessions_set_username(client->mls_sessions, cfg->username) !=
       FAITH_OK)
     goto fail_event_fd;
 
@@ -2797,7 +2797,7 @@ fail_reconnect_cond:
   pthread_mutex_destroy(&client->reconnect_lock);
 
 fail_event_fd:
-  _faith_mls_sessions_destroy(client->mls_sessions);
+  faith_mls_sessions_destroy(client->mls_sessions);
   close(client->event_fd);
 
 fail_command_lock:
@@ -2850,8 +2850,8 @@ void faith_client_destroy(faith_client_t *client) {
     free(client->ev_queue[index].chat_message);
   }
 
-  _faith_mls_keypackages_destroy(client->mls_keypackages);
-  _faith_mls_sessions_destroy(client->mls_sessions);
+  faith_mls_keypackages_destroy(client->mls_keypackages);
+  faith_mls_sessions_destroy(client->mls_sessions);
   hmfree(client->pending_command_map);
   free(client->pending_device_link_req);
   pthread_mutex_destroy(&client->command_lock);
@@ -3013,7 +3013,7 @@ faith_status_code_t faith_client_set_disclosure_username(faith_client_t *client,
   if (!client)
     return FAITH_ERR_INVALID;
 
-  return _faith_mls_sessions_set_username(client->mls_sessions, username);
+  return faith_mls_sessions_set_username(client->mls_sessions, username);
 }
 
 faith_status_code_t faith_client_request_conversation_with_disclosure(
@@ -3047,7 +3047,7 @@ faith_status_code_t faith_client_request_conversation_with_options(
     flags |= FAITH_CONVERSATION_REQUEST_MLS;
 
   if (mls)
-    _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+    _FH_CHECK_RETURN(faith_mls_sessions_enable(
         client->mls_sessions, conversation, NULL,
         force_username_disclosure || disclose_username));
 
@@ -3103,9 +3103,9 @@ faith_status_code_t faith_client_respond_conversation_with_request_flags(
   const bool offer_keypackage =
       accepted &&
       ((request_flags & FAITH_CONVERSATION_REQUEST_MLS) ||
-       _faith_mls_sessions_enabled(client->mls_sessions, conversation));
+       faith_mls_sessions_enabled(client->mls_sessions, conversation));
   if (offer_keypackage)
-    _FH_CHECK_RETURN(_faith_mls_sessions_enable(
+    _FH_CHECK_RETURN(faith_mls_sessions_enable(
         client->mls_sessions, conversation, requester,
         force_username_disclosure || disclose_username));
 
@@ -3128,13 +3128,13 @@ faith_client_deliver_group(faith_client_t             *client,
     faith_conversation_id_t conversation;
     memcpy(conversation.bytes, packet->conversation_id,
            sizeof(conversation.bytes));
-    _FH_CHECK_RETURN(_faith_mls_sessions_enable(client->mls_sessions,
+    _FH_CHECK_RETURN(faith_mls_sessions_enable(client->mls_sessions,
                                                 &conversation, NULL, false));
   }
 
   if (packet->kind == FAITH_GROUP_MESSAGE) {
     bool                handled;
-    faith_status_code_t rc = _faith_mls_sessions_deliver(
+    faith_status_code_t rc = faith_mls_sessions_deliver(
         client->mls_sessions, client, packet, targets, count, &handled);
     if (rc != FAITH_OK || handled)
       return rc;
@@ -3142,7 +3142,7 @@ faith_client_deliver_group(faith_client_t             *client,
 
   if (packet->kind == FAITH_GROUP_UPDATE) {
     bool handled = false;
-    _FH_CHECK_RETURN(_faith_mls_sessions_group_update(
+    _FH_CHECK_RETURN(faith_mls_sessions_group_update(
         client->mls_sessions, client, packet, targets, count, &handled));
     if (handled)
       return FAITH_OK;
@@ -3164,7 +3164,7 @@ faith_status_code_t _faith_client_deliver_group_immediate(
     faith_conversation_id_t conversation;
     memcpy(conversation.bytes, packet->conversation_id,
            sizeof(conversation.bytes));
-    if (_faith_mls_sessions_enabled(client->mls_sessions, &conversation))
+    if (faith_mls_sessions_enabled(client->mls_sessions, &conversation))
       header |= FAITH_GROUP_DELIVERY_MLS;
   }
 
@@ -3200,7 +3200,7 @@ _faith_client_mls_keypackage_add(faith_client_t                 *client,
   pthread_mutex_unlock(&client->lock);
 
   faith_status_code_t rc =
-      _faith_mls_sessions_keypackage_add(client->mls_sessions, &package->join);
+      faith_mls_sessions_keypackage_add(client->mls_sessions, &package->join);
   if (rc != FAITH_OK) {
     pthread_mutex_lock(&client->lock);
     faith_mls_pending_keypackage_t **link = &client->mls_keypackages;
@@ -3249,7 +3249,7 @@ faith_status_code_t _faith_client_mls_keypackage_export(
 
   if (rc == FAITH_ERR_NOT_FOUND) {
     faith_mls_join_key_t key;
-    rc = _faith_mls_sessions_keypackage_get(client->mls_sessions, ref, &key);
+    rc = faith_mls_sessions_keypackage_get(client->mls_sessions, ref, &key);
     if (rc == FAITH_OK) {
       memcpy(out, key.package, sizeof(key.package));
       *out_size = sizeof(key.package);
@@ -3283,10 +3283,10 @@ faith_status_code_t _faith_client_mls_keypackage_discard(
 
   pthread_mutex_unlock(&client->lock);
   const faith_status_code_t stored =
-      _faith_mls_sessions_keypackage_discard(client->mls_sessions, ref);
+      faith_mls_sessions_keypackage_discard(client->mls_sessions, ref);
   const faith_status_code_t rc =
       removed && stored == FAITH_ERR_NOT_FOUND ? FAITH_OK : stored;
-  _faith_mls_keypackages_destroy(removed);
+  faith_mls_keypackages_destroy(removed);
 
   return rc;
 }

@@ -15,10 +15,10 @@ faith_status_code_t
 _faith_client_mls_keypackage_add(faith_client_t                 *client,
                                  faith_mls_pending_keypackage_t *package);
 
-void _faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages);
+void faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages);
 
 faith_status_code_t
-_faith_mls_offer_invite_keypackage(faith_client_t                *client,
+faith_mls_offer_invite_keypackage(faith_client_t                *client,
                                    const faith_conversation_id_t *conversation);
 
 faith_status_code_t _faith_client_mls_keypackage_export(
