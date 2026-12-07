@@ -14,7 +14,7 @@
 #define BUILD_FOLDER  "./build/"
 #define OBJECT_FOLDER BUILD_FOLDER "obj/"
 
-static const char *source_names[] = {"main"};
+static const char *source_names[] = {"main", "profiles", "file_util"};
 
 #define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
 

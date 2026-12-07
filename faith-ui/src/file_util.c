@@ -3,18 +3,24 @@
 #include <assert.h>
 #include <errno.h>
 #include <linux/limits.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
 bool file_util_dir_exists(const char* path, bool* o_is_dir) {
   assert(path);
 
-  struct stat st;
+  struct stat st = {0};
+  int st_ret = stat(path, &st);
+  if(st_ret != 0) {
+    return false;
+  }
+
   bool is_dir = S_ISDIR(st.st_mode);
   if (o_is_dir)
     *o_is_dir = is_dir; 
 
-  return stat(path, &st) == 0 && is_dir; 
+  return is_dir; 
 }
 
 bool file_util_dir_create(const char *path, int perm, bool recursive) {
