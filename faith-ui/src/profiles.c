@@ -1,4 +1,5 @@
 #include "faith-proto/core/core.h"
+#include <ctype.h>
 #define _SUBSYS_NAME "PROFILES"
 
 #include "log.h"
@@ -6,6 +7,12 @@
 #include "src/file_util.h"
 #include <stdio.h>
 #include <string.h>
+
+int _compare_alphabetic(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a,
+                  *(const char *const *)b);
+}
 
 char *profiles_get_or_create_root_dir_path(void) {
   char *data_dir = file_util_app_data_dir_get_path();
@@ -25,7 +32,13 @@ char *profiles_get_or_create_root_dir_path(void) {
     return NULL;
   }
 
-  if (!exists && file_util_dir_create(profiles_dir, 0700, true) != FAITH_OK) {
+  if (exists && !file_util_dir_is_owned_by_user(profiles_dir)) {
+    FH_ERROR("profiles root directory at '%s' exists but is not owned by the "
+             "current user.",
+             profiles_dir);
+    return NULL;
+  } else if (!exists &&
+             file_util_dir_create(profiles_dir, 0700, true) != FAITH_OK) {
     FH_ERROR("failed to create profiles root directory '%s': %s", profiles_dir,
              strerror(errno));
     return NULL;
@@ -74,10 +87,12 @@ faith_status_code_t profiles_discover(const char        *root_path,
     return FAITH_ERR_INVALID;
   }
 
-  if(o_n_profiles == 0) {
+  if (*o_n_profiles == 0) {
     *o_profiles = NULL;
     return FAITH_OK;
   }
+
+  qsort(dir_names, *o_n_profiles, sizeof(char *), _compare_alphabetic);
 
   struct profile_t *profiles = calloc(*o_n_profiles, sizeof(struct profile_t));
   if (!profiles) {
@@ -88,6 +103,11 @@ faith_status_code_t profiles_discover(const char        *root_path,
   faith_status_code_t _fh_result = FAITH_OK;
 
   for (size_t i = 0; i < *o_n_profiles; i++) {
+    if (!profiles_alias_valid(dir_names[i]))
+      continue;
+    if (strstr(dir_names[i], ".username-pending") != NULL)
+      continue;
+
     char profile_path[PATH_MAX];
     int  n = snprintf(profile_path, sizeof(profile_path), "%s/%s", root_path,
                       dir_names[i]);
@@ -109,7 +129,7 @@ faith_status_code_t profiles_discover(const char        *root_path,
 
   *o_profiles = profiles;
 defer:
-  for(size_t i = 0; i < *o_n_profiles; i++) {
+  for (size_t i = 0; i < *o_n_profiles; i++) {
     /* roll back the per profile allocations only if profile creation failed */
     if (_fh_result != FAITH_OK) {
       free(profiles[i].path);
@@ -139,7 +159,7 @@ void profiles_fini(struct profile_t **profiles, size_t n_profiles) {
   assert((profiles && *profiles) || (!profiles && !(*profiles)));
   assert((*profiles && n_profiles > 0) || (!(*profiles) && n_profiles == 0));
 
-  struct profile_t* profiles_val = *profiles;
+  struct profile_t *profiles_val = *profiles;
 
   for (size_t i = 0; i < n_profiles; i++) {
     profiles_profile_fini(&profiles_val[i]);
@@ -147,4 +167,15 @@ void profiles_fini(struct profile_t **profiles, size_t n_profiles) {
 
   free(profiles_val);
   *profiles = NULL;
+}
+
+bool profiles_alias_valid(const char *alias) {
+  if (strlen(alias) > 20)
+    return false;
+
+  for (size_t i = 0; i < strlen(alias); i++) {
+    if (!(isalnum(alias[i]) || alias[i] == '_' || alias[i] == '-'))
+      return false;
+  }
+  return true;
 }

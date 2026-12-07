@@ -140,6 +140,15 @@ fail: {
 }
 }
 
+bool file_util_dir_is_owned_by_user(const char *path) {
+  struct stat st;
+
+  if (stat(path, &st) == -1)
+    return false;
+
+  return S_ISDIR(st.st_mode) && st.st_uid == getuid();
+}
+
 char *file_util_app_data_dir_get_path(void) {
   char        path[PATH_MAX];
   char       *data_home = getenv("XDG_DATA_HOME");
