@@ -1,0 +1,374 @@
+#include <stdio.h>
+
+#define NOBDEF static inline
+#define NOB_IMPLEMENTATION
+#define NOB_EXPERIMENTAL_DELETE_OLD
+#define NOB_WARN_DEPRECATED
+#define NOB_STRIP_PREFIX
+#include "../third_party/third_party/nob.h"
+
+#define command(arg, commands, name, signature, description)                   \
+  command_loc(__FILE__, __LINE__, (arg), (commands), (name), (signature),      \
+              (description))
+
+#define BUILD_FOLDER  "./build/"
+#define OBJECT_FOLDER BUILD_FOLDER "obj/"
+
+static const char *source_names[] = {"main"};
+
+#define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
+
+#define FAITH_CLIENT_INCLUDE "../faith-client/include"
+#define FAITH_CLIENT_HEADER  FAITH_CLIENT_INCLUDE "/faith-client/client.h"
+#define FAITH_CLIENT_LIBRARY "../faith-client/build/libfaith_client.a"
+
+#define FAITH_PROTO_INCLUDE "../faith-proto/include"
+#define FAITH_PROTO_HEADER  FAITH_PROTO_INCLUDE "/faith-proto/codec/codec.h"
+#define FAITH_PROTO_LIBRARY "../faith-proto/build/libfaith_proto.a"
+
+#define RUNARA_REPO    "https://github.com/cococry/runara.git"
+#define RUNARA_VERSION "4.9.0"
+
+#define VENDOR_FOLDER  "vendor"
+#define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
+#define RUNARA_BUILD   RUNARA_FOLDER "/build"
+#define RUNARA_INCLUDE RUNARA_FOLDER "/include"
+#define RUNARA_LIBRARY RUNARA_BUILD "/librunara.a"
+
+typedef struct {
+  const char *name;
+  const char *signature;
+  const char *description;
+} Command;
+
+typedef struct {
+  Command *items;
+  size_t   count;
+  size_t   capacity;
+
+  bool        picked;
+  const char *picked_name;
+  const char *picked_at_file;
+  int         picked_at_line;
+} Commands;
+
+void commands_reset(Commands *commands) {
+  commands->count = 0;
+  commands->picked = false;
+}
+
+void print_available_commands(Commands commands) {
+  size_t max_name_width = 0;
+  size_t max_sign_width = 0;
+
+  da_foreach(Command, command, &commands) {
+    size_t name_width = strlen(command->name);
+    size_t sign_width = strlen(command->signature);
+
+    if (name_width > max_name_width)
+      max_name_width = name_width;
+
+    if (sign_width > max_sign_width)
+      max_sign_width = sign_width;
+  }
+
+  nob_log(INFO, "Available commands:");
+
+  da_foreach(Command, command, &commands) {
+    nob_log(INFO, "    %-*s %-*s - %s", (int)max_name_width, command->name,
+            (int)max_sign_width, command->signature, command->description);
+  }
+}
+
+bool command_loc(const char *file, int line, const char *arg,
+                 Commands *commands, const char *name, const char *signature,
+                 const char *description) {
+  if (commands->picked) {
+    fprintf(
+        stderr,
+        "%s:%d: ASSERTION FAILED: the branch for command `%s` fell through.\n",
+        commands->picked_at_file, commands->picked_at_line,
+        commands->picked_name);
+
+    fprintf(stderr,
+            "%s:%d: NOTE: the execution proceeded to here, but the command was "
+            "already picked.\n",
+            file, line);
+
+    abort();
+  }
+
+  Command command = {
+      .name = name,
+      .signature = signature,
+      .description = description,
+  };
+
+  da_append(commands, command);
+
+  commands->picked_name = name;
+  commands->picked_at_line = line;
+  commands->picked_at_file = file;
+  commands->picked = strcmp(arg, name) == 0;
+
+  return commands->picked;
+}
+
+static bool required_files_exist(void) {
+  for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
+    char c_file[PATH_MAX];
+    snprintf(c_file, sizeof(c_file), "src/%s.c", source_names[i]);
+    if (!nob_file_exists(c_file)) {
+      nob_log(ERROR, "Source file is missing: %s", c_file);
+      return false;
+    }
+  }
+
+  if (!nob_file_exists(FAITH_CLIENT_HEADER)) {
+    nob_log(ERROR, "Client header is missing: %s", FAITH_CLIENT_HEADER);
+
+    return false;
+  }
+
+  if (!nob_file_exists(FAITH_CLIENT_LIBRARY)) {
+    nob_log(ERROR, "Client library is missing: %s", FAITH_CLIENT_LIBRARY);
+
+    return false;
+  }
+
+  if (!nob_file_exists(FAITH_PROTO_HEADER)) {
+    nob_log(ERROR, "Protocol header is missing: %s", FAITH_PROTO_HEADER);
+
+    return false;
+  }
+
+  if (!nob_file_exists(FAITH_PROTO_LIBRARY)) {
+    nob_log(ERROR, "Protocol library is missing: %s", FAITH_PROTO_LIBRARY);
+
+    return false;
+  }
+
+  return true;
+}
+
+
+static bool ensure_runara_async(Procs *procs) {
+  Cmd cmd = {0};
+  bool result = false;
+
+  if (!nob_file_exists(RUNARA_FOLDER)) {
+    if (!nob_mkdir_if_not_exists(VENDOR_FOLDER))
+      goto cleanup;
+
+    nob_log(INFO, "Cloning Runara %s", RUNARA_VERSION);
+
+    nob_cmd_append(&cmd,
+                   "git", "clone",
+                   "--depth", "1",
+                   "--branch", RUNARA_VERSION,
+                   "--recurse-submodules",
+                   RUNARA_REPO,
+                   RUNARA_FOLDER);
+
+    if (!nob_cmd_run(&cmd))
+      goto cleanup;
+
+    cmd.count = 0;
+  }
+
+  if (!nob_file_exists(RUNARA_BUILD)) {
+    nob_log(INFO, "Configuring Runara");
+
+    nob_cmd_append(&cmd,
+                   "meson", "setup",
+                   RUNARA_BUILD,
+                   RUNARA_FOLDER,
+                   "-Dmodules=text",
+                   "-Dbackends=all",
+                   "-Dbuildtype=release");
+
+    if (!nob_cmd_run(&cmd))
+      goto cleanup;
+
+    cmd.count = 0;
+  }
+
+  if (nob_file_exists(RUNARA_LIBRARY)) {
+    result = true;
+    goto cleanup;
+  }
+
+  nob_log(INFO, "Building Runara");
+
+  nob_cmd_append(&cmd,
+                 "meson", "compile",
+                 "-C", RUNARA_BUILD);
+
+  result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
+
+cleanup:
+  nob_cmd_free(cmd);
+
+  return result;
+}
+
+static bool _nob_compile_source_async(Procs *procs,
+                                     const char *source,
+                                     const char *object) {
+  Cmd cmd = {0};
+
+  nob_cc(&cmd);
+  nob_cc_flags(&cmd);
+
+#ifndef _WIN32
+  nob_cmd_append(&cmd, "-fPIC");
+#endif
+
+  nob_cmd_append(&cmd,
+                 "-I.",
+                 "-I" FAITH_PROTO_INCLUDE,
+                 "-I" FAITH_CLIENT_INCLUDE,
+                 "-I" RUNARA_INCLUDE,
+                 "-I../third_party/",
+                 "-c", source,
+                 "-o", object);
+
+  bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
+
+  nob_cmd_free(cmd);
+
+  return result;
+}
+
+static bool _nob_link_objects_async(Procs *procs,
+                                    char objects[][PATH_MAX],
+                                    size_t object_count) {
+  Cmd cmd = {0};
+
+  nob_cc(&cmd);
+  nob_cc_output(&cmd, TEST_EXECUTABLE);
+
+  for (size_t i = 0; i < object_count; i++) {
+    nob_cmd_append(&cmd, objects[i]);
+  }
+
+  nob_cmd_append(&cmd,
+                 FAITH_CLIENT_LIBRARY,
+                 FAITH_PROTO_LIBRARY,
+                 RUNARA_LIBRARY,
+
+                 /* faith dependencies */
+                 "-lssl",
+                 "-lcrypto",
+                 "-lpthread",
+                 "-lsqlite3",
+
+                 /* Runara dependencies */
+                 "-lcglm",
+                 "-lGL",
+                 "-lvulkan",
+                 "-lshaderc",
+                 "-lstdc++",
+                 "-lm");
+
+  bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
+
+  nob_cmd_free(cmd);
+
+  return result;
+}
+
+static bool build(void) {
+  Procs procs = {0};
+  bool result = false;
+
+  char objects[ARRAY_LEN(source_names)][PATH_MAX];
+
+  if (!required_files_exist())
+    goto cleanup;
+
+  if (!nob_mkdir_if_not_exists(BUILD_FOLDER))
+    goto cleanup;
+
+  if (!nob_mkdir_if_not_exists(OBJECT_FOLDER))
+    goto cleanup;
+
+  if (!ensure_runara_async(&procs))
+    goto cleanup;
+
+  for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
+    char source[PATH_MAX];
+
+    snprintf(source, sizeof(source),
+             "src/%s.c", source_names[i]);
+
+    snprintf(objects[i], sizeof(objects[i]),
+             OBJECT_FOLDER "%s.o", source_names[i]);
+
+    if (!_nob_compile_source_async(&procs, source, objects[i]))
+      goto cleanup;
+  }
+
+  if (!nob_procs_flush(&procs))
+    goto cleanup;
+
+  if (!_nob_link_objects_async(&procs, objects,
+                               ARRAY_LEN(source_names)))
+    goto cleanup;
+
+  if (!nob_procs_flush(&procs))
+    goto cleanup;
+
+  nob_log(INFO, "Built %s", TEST_EXECUTABLE);
+
+  result = true;
+
+cleanup:
+  if (procs.count > 0 && !nob_procs_flush(&procs))
+    result = false;
+
+  nob_da_free(procs);
+
+  return result;
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+  SetConsoleOutputCP(CP_UTF8);
+#endif
+
+  GO_REBUILD_URSELF_PLUS(argc, argv, "../third_party/third_party/nob.h");
+
+  const char *program_name = shift(argv, argc);
+  (void)program_name;
+
+  const char *command_name = "build";
+
+  if (argc > 0)
+    command_name = shift(argv, argc);
+
+  Commands commands = {0};
+  commands_reset(&commands);
+
+  if (command(command_name, &commands, "build", "",
+              "Build the static faith protocol library")) {
+    const bool ok = build();
+    nob_da_free(commands);
+
+    return ok ? 0 : 1;
+  }
+
+  if (command(command_name, &commands, "help", "", "Print this help message")) {
+    print_available_commands(commands);
+    nob_da_free(commands);
+
+    return 0;
+  }
+
+  print_available_commands(commands);
+  nob_log(ERROR, "Unknown command %s", command_name);
+
+  nob_da_free(commands);
+
+  return 1;
+}
