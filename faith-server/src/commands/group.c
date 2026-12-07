@@ -252,7 +252,7 @@ conv_handle_group_delivery(server_state_t *s, client_conn_t *cl,
   uint16_t       header = ((uint16_t)cmd->payload[0] << 8) | cmd->payload[1];
   const bool     mls = (header & FAITH_GROUP_DELIVERY_MLS) != 0;
   const uint16_t count = header & ~FAITH_GROUP_DELIVERY_MLS;
-  size_t   offset = 2 + 16u * count;
+  size_t         offset = 2 + 16u * count;
 
   if (!count || count > FAITH_GROUP_MAX_TARGETS || offset > cmd->payload_size)
     return FAITH_ERR_INVALID;

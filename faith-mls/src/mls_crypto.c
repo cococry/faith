@@ -13,7 +13,7 @@ static const uint8_t empty_salt[FAITH_MLS_KEY_SIZE];
 
 static faith_status_code_t _mls_crypto_encode_label(faith_mls_buffer_t *out,
                                                     const char         *label,
-                                                    faith_mls_span_t    content);
+                                                    faith_mls_span_t content);
 static faith_status_code_t _mls_crypto_dh(const uint8_t *secret,
                                           const uint8_t *public_key,
                                           uint8_t out[FAITH_MLS_KEY_SIZE]);
@@ -33,7 +33,7 @@ _mls_crypto_hpke(bool seal, const uint8_t *secret, const uint8_t *peer,
 
 static faith_status_code_t _mls_crypto_encode_label(faith_mls_buffer_t *out,
                                                     const char         *label,
-                                                    faith_mls_span_t    content) {
+                                                    faith_mls_span_t content) {
   char      full[64];
   const int len = snprintf(full, sizeof(full), "MLS 1.0 %s", label);
 
@@ -223,8 +223,8 @@ faith_status_code_t faith_mls_derive(const uint8_t    key[FAITH_MLS_KEY_SIZE],
 
   faith_mls_buffer_t input;
   input.size = 0;
-  uint8_t           *bytes = input.data;
-  const uint8_t      block = 1;
+  uint8_t      *bytes = input.data;
+  const uint8_t block = 1;
   FAITH_ENCODE_U16_BE_RETURN(bytes, sizeof(input.data), input.size, size);
   _FH_CHECK_RETURN(_mls_crypto_encode_label(&input, label, context));
   FAITH_APPEND_RETURN(bytes, sizeof(input.data), input.size, &block, 1);

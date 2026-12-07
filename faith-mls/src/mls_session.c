@@ -80,10 +80,10 @@ typedef struct {
 #define FH_MLS_GROUP_GROWTH                                                    \
   (sizeof(faith_mls_group_t) - FH_MLS_LEGACY_GROUP_SIZE)
 #define FH_MLS_PROPOSAL_GROWTH                                                 \
-  ((sizeof(faith_mls_proposal_t) - sizeof(faith_mls_legacy_proposal_t)) *         \
+  ((sizeof(faith_mls_proposal_t) - sizeof(faith_mls_legacy_proposal_t)) *      \
    FAITH_MLS_PROPOSALS_MAX)
 #define FH_MLS_LEGACY_SESSION_SIZE                                             \
-  (offsetof(faith_mls_session_t, ready_epoch) - 2 * FH_MLS_GROUP_GROWTH -        \
+  (offsetof(faith_mls_session_t, ready_epoch) - 2 * FH_MLS_GROUP_GROWTH -      \
    FH_MLS_PROPOSAL_GROWTH)
 #define FH_MLS_V2_SESSION_SIZE                                                 \
   (sizeof(faith_mls_session_t) - FH_MLS_PROPOSAL_GROWTH)
@@ -194,8 +194,8 @@ static faith_status_code_t
 _mls_session_save_locked(faith_mls_sessions_t *sessions);
 static faith_status_code_t _mls_session_upgrade_group(faith_mls_group_t *group);
 static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
-                                                const uint8_t *legacy,
-                                                uint8_t version);
+                                                const uint8_t       *legacy,
+                                                uint8_t              version);
 static faith_status_code_t
 _mls_session_load_locked(faith_mls_sessions_t *sessions);
 
@@ -1057,8 +1057,8 @@ _mls_session_upgrade_group(faith_mls_group_t *group) {
 }
 
 static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
-                                                const uint8_t *legacy,
-                                                uint8_t version) {
+                                                const uint8_t       *legacy,
+                                                uint8_t              version) {
   const size_t proposals = offsetof(faith_mls_session_t, proposals);
   const size_t tail = proposals + sizeof(session->proposals);
   uint8_t     *out = (uint8_t *)session;
@@ -1074,7 +1074,8 @@ static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
     memcpy(out, legacy, first);
     memcpy(out + first + FH_MLS_GROUP_GROWTH, legacy + first,
            second - first - FH_MLS_GROUP_GROWTH);
-    memcpy(out + second + FH_MLS_GROUP_GROWTH, legacy + second - FH_MLS_GROUP_GROWTH,
+    memcpy(out + second + FH_MLS_GROUP_GROWTH,
+           legacy + second - FH_MLS_GROUP_GROWTH,
            proposals - second - FH_MLS_GROUP_GROWTH);
     legacy_proposals -= 2 * FH_MLS_GROUP_GROWTH;
     end = offsetof(faith_mls_session_t, ready_epoch);
@@ -1082,15 +1083,16 @@ static faith_status_code_t _mls_session_upgrade(faith_mls_session_t *session,
     memcpy(out, legacy, proposals);
   }
 
-  const size_t legacy_tail = legacy_proposals +
-                             FAITH_MLS_PROPOSALS_MAX * sizeof(faith_mls_legacy_proposal_t);
+  const size_t legacy_tail =
+      legacy_proposals +
+      FAITH_MLS_PROPOSALS_MAX * sizeof(faith_mls_legacy_proposal_t);
   memcpy(out + tail, legacy + legacy_tail, end - tail);
   if (session->proposal_count > FAITH_MLS_PROPOSALS_MAX)
     return FAITH_ERR_INVALID;
 
   for (size_t i = 0; i < session->proposal_count; i++) {
     faith_mls_proposal_t *proposal = &session->proposals[i];
-    const size_t size = sizeof(faith_mls_legacy_proposal_t);
+    const size_t          size = sizeof(faith_mls_legacy_proposal_t);
     memcpy(proposal, legacy + legacy_proposals + i * size, size);
     proposal->package_size = proposal->type == FH_MLS_PROPOSAL_ADD
                                  ? FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE
@@ -1164,7 +1166,7 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
 
   uint32_t metadata[5];
   memcpy(metadata, plain, sizeof(metadata));
-  size_t expected = sizeof(metadata);
+  size_t       expected = sizeof(metadata);
   const size_t record_size = file[11] == 1   ? FH_MLS_LEGACY_SESSION_SIZE
                              : file[11] == 2 ? FH_MLS_V2_SESSION_SIZE
                                              : sizeof(faith_mls_session_t);
@@ -1201,7 +1203,7 @@ _mls_session_load_locked(faith_mls_sessions_t *sessions) {
     if (file[11] < 3) {
       for (size_t i = 0; i < metadata[3] && rc == FAITH_OK; i++)
         rc = _mls_session_upgrade(&items[i], plain + offset + i * record_size,
-                                   file[11]);
+                                  file[11]);
     } else if (metadata[3]) {
       memcpy(items, plain + offset, metadata[3] * record_size);
     }

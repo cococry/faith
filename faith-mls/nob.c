@@ -9,7 +9,7 @@
 #define OUTPUT_LIBRARY BUILD_FOLDER "libfaith_mls.a"
 
 static const char *modules[] = {
-    "mls",      "mls_crypto",  "mls_epoch", "mls_group",
+    "mls",      "mls_crypto",  "mls_epoch",    "mls_group",
     "mls_path", "mls_private", "mls_proposal", "mls_session",
     "mls_tree", "mls_welcome", "mls_wire",
 };

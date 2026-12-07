@@ -89,8 +89,8 @@ _mls_proposal_add(faith_mls_tree_t *tree, const faith_mls_proposal_t *proposal,
   }
 
   faith_mls_leaf_t leaf;
-  _FH_CHECK_RETURN(faith_mls_package_leaf(((faith_mls_span_t){data, size}),
-                                         &leaf));
+  _FH_CHECK_RETURN(
+      faith_mls_package_leaf(((faith_mls_span_t){data, size}), &leaf));
 
   return faith_mls_tree_add(tree, &leaf, index);
 }
@@ -217,7 +217,7 @@ faith_mls_proposal_ref(faith_mls_span_t authenticated,
   return faith_mls_digest(input.data, input.size, out);
 }
 
-faith_status_code_t faith_mls_package_leaf(faith_mls_span_t package,
+faith_status_code_t faith_mls_package_leaf(faith_mls_span_t  package,
                                            faith_mls_leaf_t *leaf) {
   if (!package.data || package.size < sizeof(package_header) || !leaf ||
       memcmp(package.data, package_header, sizeof(package_header)))

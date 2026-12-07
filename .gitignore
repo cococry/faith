@@ -31,3 +31,5 @@ temp/
 /.env.production
 
 /faith-client/rust/*/Cargo.lock
+
+/faith-ui/vendor/runara

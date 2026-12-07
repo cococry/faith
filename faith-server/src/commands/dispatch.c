@@ -119,7 +119,7 @@ faith_status_code_t command_dispatch(server_state_t *s, client_conn_t *cl,
   sess->command_count++;
   s->command_count++;
 
-  const uint8_t keypackage_header[] = {0, FAITH_MLS_VERSION, 0, 5};
+  const uint8_t          keypackage_header[] = {0, FAITH_MLS_VERSION, 0, 5};
   faith_mls_keypackage_t standalone;
   if (cmd.type == FAITH_COMMAND_MLS_KEYPACKAGE &&
       (cmd.payload_size == FAITH_MLS_KEYPACKAGE_ENVELOPE_SIZE ||

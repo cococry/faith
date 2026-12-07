@@ -39,7 +39,7 @@ faith_status_code_t
 faith_mls_proposal_ref(faith_mls_span_t authenticated,
                        uint8_t          out[FAITH_MLS_KEYPACKAGE_REF_SIZE]);
 
-faith_status_code_t faith_mls_package_leaf(faith_mls_span_t package,
+faith_status_code_t faith_mls_package_leaf(faith_mls_span_t  package,
                                            faith_mls_leaf_t *leaf);
 
 faith_status_code_t faith_mls_apply_proposals(

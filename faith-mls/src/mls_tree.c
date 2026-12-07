@@ -343,7 +343,7 @@ faith_status_code_t faith_mls_leaf_decode(const uint8_t *data, size_t size,
 
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, value, len);
   _FH_CHECK_RETURN(faith_mls_extensions_validate(value, len, capabilities,
-                                                  capabilities_size));
+                                                 capabilities_size));
 
   const size_t tbs_size = pos - start;
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, value, len);

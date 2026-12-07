@@ -75,7 +75,7 @@ typedef struct {
   const char *username;
 
   /* Set the MLS delivery flag on new conversation requests. */
-  bool enable_mls;
+  bool                           enable_mls;
   faith_client_mls_ciphertext_fn mls_ciphertext;
   void                          *mls_ciphertext_context;
 } faith_client_config_t;

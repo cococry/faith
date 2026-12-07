@@ -58,9 +58,10 @@ faith_status_code_t
 faith_mls_delivery_decode(const faith_mls_message_wrapper_t *wrapper,
                           faith_command_type_t type, faith_mls_delivery_t *out);
 
-faith_status_code_t faith_mls_extensions_validate(
-    const uint8_t *data, size_t size, const uint8_t *capabilities,
-    size_t capabilities_size);
+faith_status_code_t faith_mls_extensions_validate(const uint8_t *data,
+                                                  size_t         size,
+                                                  const uint8_t *capabilities,
+                                                  size_t capabilities_size);
 
 typedef struct {
   uint8_t           init_key[FAITH_MLS_KEY_SIZE];

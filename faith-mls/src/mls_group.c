@@ -87,8 +87,7 @@ static faith_status_code_t _mls_group_context(const faith_mls_group_t *old,
 static faith_status_code_t _mls_group_frame(const faith_mls_group_t *group,
                                             uint8_t                  type,
                                             faith_mls_buffer_t      *out) {
-  const faith_mls_public_header_t header = {.group_id =
-                                                _mls_group_id(group),
+  const faith_mls_public_header_t header = {.group_id = _mls_group_id(group),
                                             .epoch = group->epoch,
                                             .sender = group->local.leaf,
                                             .type = type};
@@ -360,8 +359,7 @@ faith_status_code_t faith_mls_group_create(const faith_conversation_id_t *id,
   faith_status_code_t _fh_result = FAITH_OK;
   _FH_CHECK_DEFER(faith_mls_package_leaf(
       ((faith_mls_span_t){key->package, sizeof(key->package)}), &leaf));
-  _FH_CHECK_DEFER(
-      faith_mls_leaf_verify(&leaf, _mls_group_id(&staged), 0));
+  _FH_CHECK_DEFER(faith_mls_leaf_verify(&leaf, _mls_group_id(&staged), 0));
   _FH_CHECK_DEFER(faith_mls_tree_add(&staged.tree, &leaf, &index));
   _FH_CHECK_DEFER(
       faith_mls_private_init(&staged.tree, index, key->leaf, &staged.local));
@@ -465,9 +463,9 @@ faith_status_code_t faith_mls_group_commit(
   faith_mls_tree_t            proposed;
   faith_mls_proposal_result_t changes;
   const uint32_t              sender = group->local.leaf;
-  _FH_CHECK_RETURN(faith_mls_apply_proposals(
-      &group->tree, _mls_group_id(group), sender, proposals, count, now,
-      &proposed, &changes));
+  _FH_CHECK_RETURN(faith_mls_apply_proposals(&group->tree, _mls_group_id(group),
+                                             sender, proposals, count, now,
+                                             &proposed, &changes));
   out->next = *group;
   out->welcome.size = 0;
   faith_mls_path_secrets_t path;
@@ -486,9 +484,9 @@ faith_status_code_t faith_mls_group_commit(
   FAITH_APPEND_RETURN(frame->data, sizeof(frame->data), frame->size, &have_path,
                       1);
   _FH_CHECK_DEFER(faith_random_bytes(seed, sizeof(seed)));
-  _FH_CHECK_DEFER(faith_mls_path_stage(
-      &proposed, sender, _mls_group_id(group), group->signing, seed,
-      &out->next.tree, &out->next.local, &path));
+  _FH_CHECK_DEFER(faith_mls_path_stage(&proposed, sender, _mls_group_id(group),
+                                       group->signing, seed, &out->next.tree,
+                                       &out->next.local, &path));
 
   /* build the path against the proposed tree and prior transcript */
   _FH_CHECK_DEFER(
@@ -571,9 +569,9 @@ faith_status_code_t faith_mls_group_apply_commit(
 
   faith_mls_tree_t            proposed;
   faith_mls_proposal_result_t changes;
-  _FH_CHECK_RETURN(faith_mls_apply_proposals(
-      &group->tree, _mls_group_id(group), sender, proposals, count, now,
-      &proposed, &changes));
+  _FH_CHECK_RETURN(faith_mls_apply_proposals(&group->tree, _mls_group_id(group),
+                                             sender, proposals, count, now,
+                                             &proposed, &changes));
 
   faith_mls_group_t        next = *group;
   faith_mls_private_tree_t local = group->local;

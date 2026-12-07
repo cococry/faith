@@ -257,9 +257,8 @@ faith_status_code_t faith_mls_send(faith_client_t                    *client,
 
   if (type == FAITH_COMMAND_MLS_KEYPACKAGE) {
     faith_mls_keypackage_t package;
-    _FH_CHECK_RETURN(faith_mls_keypackage_decode(wrapper->message,
-                                                 wrapper->message_size,
-                                                 &package));
+    _FH_CHECK_RETURN(faith_mls_keypackage_decode(
+        wrapper->message, wrapper->message_size, &package));
   } else {
     faith_mls_delivery_t delivery;
     _FH_CHECK_RETURN(faith_mls_delivery_decode(wrapper, type, &delivery));

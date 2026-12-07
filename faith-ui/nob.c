@@ -151,9 +151,8 @@ static bool required_files_exist(void) {
   return true;
 }
 
-
 static bool ensure_runara_async(Procs *procs) {
-  Cmd cmd = {0};
+  Cmd  cmd = {0};
   bool result = false;
 
   if (!nob_file_exists(RUNARA_FOLDER)) {
@@ -162,12 +161,8 @@ static bool ensure_runara_async(Procs *procs) {
 
     nob_log(INFO, "Cloning Runara %s", RUNARA_VERSION);
 
-    nob_cmd_append(&cmd,
-                   "git", "clone",
-                   "--depth", "1",
-                   "--branch", RUNARA_VERSION,
-                   "--recurse-submodules",
-                   RUNARA_REPO,
+    nob_cmd_append(&cmd, "git", "clone", "--depth", "1", "--branch",
+                   RUNARA_VERSION, "--recurse-submodules", RUNARA_REPO,
                    RUNARA_FOLDER);
 
     if (!nob_cmd_run(&cmd))
@@ -179,13 +174,8 @@ static bool ensure_runara_async(Procs *procs) {
   if (!nob_file_exists(RUNARA_BUILD)) {
     nob_log(INFO, "Configuring Runara");
 
-    nob_cmd_append(&cmd,
-                   "meson", "setup",
-                   RUNARA_BUILD,
-                   RUNARA_FOLDER,
-                   "-Dmodules=text",
-                   "-Dbackends=all",
-                   "-Dbuildtype=release");
+    nob_cmd_append(&cmd, "meson", "setup", RUNARA_BUILD, RUNARA_FOLDER,
+                   "-Dmodules=text", "-Dbackends=all", "-Dbuildtype=release");
 
     if (!nob_cmd_run(&cmd))
       goto cleanup;
@@ -200,9 +190,7 @@ static bool ensure_runara_async(Procs *procs) {
 
   nob_log(INFO, "Building Runara");
 
-  nob_cmd_append(&cmd,
-                 "meson", "compile",
-                 "-C", RUNARA_BUILD);
+  nob_cmd_append(&cmd, "meson", "compile", "-C", RUNARA_BUILD);
 
   result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -212,9 +200,8 @@ cleanup:
   return result;
 }
 
-static bool _nob_compile_source_async(Procs *procs,
-                                     const char *source,
-                                     const char *object) {
+static bool _nob_compile_source_async(Procs *procs, const char *source,
+                                      const char *object) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -224,14 +211,9 @@ static bool _nob_compile_source_async(Procs *procs,
   nob_cmd_append(&cmd, "-fPIC");
 #endif
 
-  nob_cmd_append(&cmd,
-                 "-I.",
-                 "-I" FAITH_PROTO_INCLUDE,
-                 "-I" FAITH_CLIENT_INCLUDE,
-                 "-I" RUNARA_INCLUDE,
-                 "-I../third_party/",
-                 "-c", source,
-                 "-o", object);
+  nob_cmd_append(&cmd, "-I.", "-I" FAITH_PROTO_INCLUDE,
+                 "-I" FAITH_CLIENT_INCLUDE, "-I" RUNARA_INCLUDE,
+                 "-I../third_party/", "-c", source, "-o", object);
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -240,8 +222,7 @@ static bool _nob_compile_source_async(Procs *procs,
   return result;
 }
 
-static bool _nob_link_objects_async(Procs *procs,
-                                    char objects[][PATH_MAX],
+static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
                                     size_t object_count) {
   Cmd cmd = {0};
 
@@ -252,24 +233,14 @@ static bool _nob_link_objects_async(Procs *procs,
     nob_cmd_append(&cmd, objects[i]);
   }
 
-  nob_cmd_append(&cmd,
-                 FAITH_CLIENT_LIBRARY,
-                 FAITH_PROTO_LIBRARY,
+  nob_cmd_append(&cmd, FAITH_CLIENT_LIBRARY, FAITH_PROTO_LIBRARY,
                  RUNARA_LIBRARY,
 
                  /* faith dependencies */
-                 "-lssl",
-                 "-lcrypto",
-                 "-lpthread",
-                 "-lsqlite3",
+                 "-lssl", "-lcrypto", "-lpthread", "-lsqlite3",
 
                  /* Runara dependencies */
-                 "-lcglm",
-                 "-lGL",
-                 "-lvulkan",
-                 "-lshaderc",
-                 "-lstdc++",
-                 "-lm");
+                 "-lcglm", "-lGL", "-lvulkan", "-lshaderc", "-lstdc++", "-lm");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -280,7 +251,7 @@ static bool _nob_link_objects_async(Procs *procs,
 
 static bool build(void) {
   Procs procs = {0};
-  bool result = false;
+  bool  result = false;
 
   char objects[ARRAY_LEN(source_names)][PATH_MAX];
 
@@ -299,11 +270,10 @@ static bool build(void) {
   for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
     char source[PATH_MAX];
 
-    snprintf(source, sizeof(source),
-             "src/%s.c", source_names[i]);
+    snprintf(source, sizeof(source), "src/%s.c", source_names[i]);
 
-    snprintf(objects[i], sizeof(objects[i]),
-             OBJECT_FOLDER "%s.o", source_names[i]);
+    snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o",
+             source_names[i]);
 
     if (!_nob_compile_source_async(&procs, source, objects[i]))
       goto cleanup;
@@ -312,8 +282,7 @@ static bool build(void) {
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
-  if (!_nob_link_objects_async(&procs, objects,
-                               ARRAY_LEN(source_names)))
+  if (!_nob_link_objects_async(&procs, objects, ARRAY_LEN(source_names)))
     goto cleanup;
 
   if (!nob_procs_flush(&procs))

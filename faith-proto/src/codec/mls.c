@@ -37,16 +37,18 @@ static faith_status_code_t _mls_update_path(const uint8_t *data, size_t size,
                                             faith_mls_delivery_t *out);
 static bool _mls_capability(const uint8_t *list, size_t size, uint16_t wanted);
 static faith_status_code_t _mls_extensions(const uint8_t *data, size_t size,
-                                            const uint8_t *capabilities,
-                                            size_t capabilities_size);
-static faith_status_code_t _mls_keypackage_body(
-    const uint8_t *data, size_t size, size_t *offset,
-    faith_mls_keypackage_fields_t *fields);
-static faith_status_code_t _mls_keypackage_envelope(
-    const uint8_t *data, size_t size, faith_mls_keypackage_fields_t *fields);
-static faith_status_code_t _mls_keypackage_sign_input(
-    const uint8_t *data, size_t size, bool leaf, uint8_t *out, size_t cap,
-    size_t *out_size);
+                                           const uint8_t *capabilities,
+                                           size_t         capabilities_size);
+static faith_status_code_t
+_mls_keypackage_body(const uint8_t *data, size_t size, size_t *offset,
+                     faith_mls_keypackage_fields_t *fields);
+static faith_status_code_t
+_mls_keypackage_envelope(const uint8_t *data, size_t size,
+                         faith_mls_keypackage_fields_t *fields);
+static faith_status_code_t _mls_keypackage_sign_input(const uint8_t *data,
+                                                      size_t size, bool leaf,
+                                                      uint8_t *out, size_t cap,
+                                                      size_t *out_size);
 static faith_status_code_t
 _mls_check_hpke_keys(const faith_mls_keypackage_t *kp);
 
@@ -74,8 +76,8 @@ _mls_ref_hash(const char *label, const uint8_t *data, size_t size,
               uint8_t out[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
   uint8_t prefix[64];
   size_t  offset = 0;
-  _FH_CHECK_RETURN(_mls_label_prefix(prefix, sizeof(prefix), &offset, label,
-                                     size));
+  _FH_CHECK_RETURN(
+      _mls_label_prefix(prefix, sizeof(prefix), &offset, label, size));
 
   EVP_MD_CTX  *ctx = EVP_MD_CTX_new();
   unsigned int digest_size = 0;
@@ -267,8 +269,8 @@ static bool _mls_capability(const uint8_t *list, size_t size, uint16_t wanted) {
 }
 
 static faith_status_code_t _mls_extensions(const uint8_t *data, size_t size,
-                                            const uint8_t *capabilities,
-                                            size_t capabilities_size) {
+                                           const uint8_t *capabilities,
+                                           size_t         capabilities_size) {
   uint64_t seen[1024] = {0};
   for (size_t pos = 0; pos < size;) {
     uint16_t type;
@@ -287,12 +289,12 @@ static faith_status_code_t _mls_extensions(const uint8_t *data, size_t size,
   return FAITH_OK;
 }
 
-static faith_status_code_t _mls_keypackage_body(
-    const uint8_t *data, size_t size, size_t *offset,
-    faith_mls_keypackage_fields_t *fields) {
-  size_t                 pos = *offset, start = pos;
+static faith_status_code_t
+_mls_keypackage_body(const uint8_t *data, size_t size, size_t *offset,
+                     faith_mls_keypackage_fields_t *fields) {
+  size_t                  pos = *offset, start = pos;
   faith_mls_keypackage_t *kp = &fields->package;
-  uint16_t               version, suite, credential;
+  uint16_t                version, suite, credential;
   FAITH_DECODE_U16_BE_RETURN(data, size, pos, version);
   FAITH_DECODE_U16_BE_RETURN(data, size, pos, suite);
   if (version != FAITH_MLS_VERSION || suite != FAITH_MLS_CIPHER_SUITE)
@@ -325,7 +327,8 @@ static faith_status_code_t _mls_keypackage_body(
   const uint8_t *capabilities[5];
   size_t         lengths[5];
   for (size_t i = 0; i < 5; i++) {
-    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, capabilities[i], lengths[i]);
+    FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, capabilities[i],
+                                   lengths[i]);
     if (lengths[i] % sizeof(uint16_t))
       return FAITH_ERR_BAD_ENVELOPE;
   }
@@ -348,7 +351,7 @@ static faith_status_code_t _mls_keypackage_body(
   const uint8_t *extensions, *sig;
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, extensions, length);
   _FH_CHECK_RETURN(faith_mls_extensions_validate(extensions, length,
-                                                  capabilities[2], lengths[2]));
+                                                 capabilities[2], lengths[2]));
 
   fields->leaf_tbs_end = pos;
   FAITH_DECODE_MLS_VECTOR_RETURN(data, size, pos, sig, length);
@@ -371,8 +374,9 @@ static faith_status_code_t _mls_keypackage_body(
   return FAITH_OK;
 }
 
-static faith_status_code_t _mls_keypackage_envelope(
-    const uint8_t *data, size_t size, faith_mls_keypackage_fields_t *fields) {
+static faith_status_code_t
+_mls_keypackage_envelope(const uint8_t *data, size_t size,
+                         faith_mls_keypackage_fields_t *fields) {
   if (!data)
     return FAITH_ERR_INVALID;
 
@@ -391,9 +395,10 @@ static faith_status_code_t _mls_keypackage_envelope(
   return FAITH_OK;
 }
 
-static faith_status_code_t _mls_keypackage_sign_input(
-    const uint8_t *data, size_t size, bool leaf, uint8_t *out, size_t cap,
-    size_t *out_size) {
+static faith_status_code_t _mls_keypackage_sign_input(const uint8_t *data,
+                                                      size_t size, bool leaf,
+                                                      uint8_t *out, size_t cap,
+                                                      size_t *out_size) {
   const char *label = leaf ? "MLS 1.0 LeafNodeTBS" : "MLS 1.0 KeyPackageTBS";
   size_t      offset = 0;
   _FH_CHECK_RETURN(_mls_label_prefix(out, cap, &offset, label, size));
@@ -447,9 +452,10 @@ cleanup:
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
-faith_status_code_t faith_mls_extensions_validate(
-    const uint8_t *data, size_t size, const uint8_t *capabilities,
-    size_t capabilities_size) {
+faith_status_code_t faith_mls_extensions_validate(const uint8_t *data,
+                                                  size_t         size,
+                                                  const uint8_t *capabilities,
+                                                  size_t capabilities_size) {
   if (capabilities_size % sizeof(uint16_t) ||
       (capabilities_size && !capabilities))
     return FAITH_ERR_INVALID;

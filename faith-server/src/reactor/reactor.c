@@ -3,12 +3,10 @@
 
 #define _MODULE_NAME "[reactor]: "
 
-static reactor_events_t
-                _reactor_event_mask_from_epoll(uint32_t epoll_events);
-static uint32_t _reactor_event_mask_to_epoll(reactor_events_t events);
+static reactor_events_t _reactor_event_mask_from_epoll(uint32_t epoll_events);
+static uint32_t         _reactor_event_mask_to_epoll(reactor_events_t events);
 
-static reactor_events_t
-_reactor_event_mask_from_epoll(uint32_t epoll_events) {
+static reactor_events_t _reactor_event_mask_from_epoll(uint32_t epoll_events) {
   reactor_events_t events = 0;
 
   if (epoll_events & EPOLLIN)
@@ -160,8 +158,7 @@ faith_status_code_t reactor_wait(reactor_context_t *ctx, int timeout_ms,
 
   for (int i = 0; i < n; i++) {
     reactor_source_t *src = events[i].data.ptr;
-    o_events[i].events =
-        _reactor_event_mask_from_epoll(events[i].events);
+    o_events[i].events = _reactor_event_mask_from_epoll(events[i].events);
     o_events[i].src = src;
   }
 

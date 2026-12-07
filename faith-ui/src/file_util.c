@@ -150,7 +150,7 @@ char *file_util_app_data_dir_get_path(void) {
     data_home = path;
   }
   if (!data_home) {
-    fprintf(stderr, "error: failed to set data directory path\n"); 
+    fprintf(stderr, "error: failed to set data directory path\n");
     return NULL;
   }
 
