@@ -1,3 +1,7 @@
+#include "faith-proto/core/core.h"
+#define _SUBSYS_NAME "PROFILES"
+
+#include "log.h"
 #include "profiles.h"
 #include "src/file_util.h"
 #include <stdio.h>
@@ -8,70 +12,139 @@ char *profiles_get_or_create_root_dir_path(void) {
   char  profiles_dir[PATH_MAX];
   int n = snprintf(profiles_dir, sizeof(profiles_dir), "%sprofiles", data_dir);
   if (n < 0 || (size_t)n >= sizeof(profiles_dir)) {
-    fprintf(stderr, "error: size of profiles directory path is greater than "
-                    "the maximum allowed path size.\n");
+    FH_ERROR("size of profiles directory path is greater than "
+             "the maximum allowed path size.");
     return NULL;
   }
 
   bool is_dir = false;
   bool exists = file_util_dir_exists(profiles_dir, &is_dir) == FAITH_OK;
   if (exists && !is_dir) {
-    fprintf(
-        stderr,
-        "error: profiles root directory at '%s' exists but is not a directory.",
-        profiles_dir);
+    FH_ERROR("profiles root directory at '%s' exists but is not a directory.",
+             profiles_dir);
     return NULL;
   }
 
   if (!exists && file_util_dir_create(profiles_dir, 0700, true) != FAITH_OK) {
-    fprintf(stderr, "error: failed to create profiles root directory '%s': %s",
-            profiles_dir, strerror(errno));
+    FH_ERROR("failed to create profiles root directory '%s': %s", profiles_dir,
+             strerror(errno));
     return NULL;
   }
 
   return strdup(profiles_dir);
 }
 
-faith_status_code_t profiles_discover(const char *root_path, char ***o_profiles,
-                                      size_t *o_n_profiles) {
+faith_status_code_t profiles_discover(const char        *root_path,
+                                      struct profile_t **o_profiles,
+                                      size_t            *o_n_profiles) {
+  *o_n_profiles = 0;
+  *o_profiles = NULL;
+
   assert(root_path);
 
   bool is_dir = false;
   bool exists = file_util_dir_exists(root_path, &is_dir) == FAITH_OK;
 
   if (exists && !is_dir) {
-    fprintf(stderr,
-            "error: profiles root path exists but is not a directory!\n");
+    FH_ERROR("profiles root path exists but is not a directory!");
     return FAITH_ERR_INVALID;
   }
 
   if (!exists) {
-    fprintf(stderr,
-            "info: profiles root directory (%s) does not exist. Creating "
-            "recursively...\n",
+    FH_INFO("profiles root directory (%s) does not exist. Creating "
+            "recursively...",
             root_path);
 
     if (file_util_dir_create(root_path, 0700, true) != FAITH_OK) {
-      fprintf(stderr,
-              "error: failed to create profiles root directory at '%s': %s\n",
-              root_path, strerror(errno));
+      FH_ERROR("failed to create profiles root directory at '%s': %s",
+               root_path, strerror(errno));
       return FAITH_ERR_INVALID;
     }
-    fprintf(stderr,
-            "info: successfully created new profiles root directory '%s'",
-            root_path);
+
+    FH_INFO("successfully created new profiles root directory '%s'", root_path);
   }
 
-  fprintf(stderr, "info: using present profiles root directory '%s'\n",
-          root_path);
+  FH_INFO("using present profiles root directory '%s'", root_path);
 
-  if (file_util_dir_list_dirs(root_path, o_profiles, o_n_profiles) !=
+  char **dir_names = NULL;
+  if (file_util_dir_list_dirs(root_path, &dir_names, o_n_profiles) !=
       FAITH_OK) {
-    fprintf(stderr,
-            "error: failed to list directories in profiles root directory: %s",
-            strerror(errno));
+    FH_ERROR("failed to list directories in profiles root directory: %s",
+             strerror(errno));
     return FAITH_ERR_INVALID;
   }
 
-  return FAITH_OK;
+  if(o_n_profiles == 0) {
+    *o_profiles = NULL;
+    return FAITH_OK;
+  }
+
+  struct profile_t *profiles = calloc(*o_n_profiles, sizeof(struct profile_t));
+  if (!profiles) {
+    FH_ERROR("failed to allocate profiles array");
+    return FAITH_ERR_NOMEM;
+  }
+
+  faith_status_code_t _fh_result = FAITH_OK;
+
+  for (size_t i = 0; i < *o_n_profiles; i++) {
+    char profile_path[PATH_MAX];
+    int  n = snprintf(profile_path, sizeof(profile_path), "%s/%s", root_path,
+                      dir_names[i]);
+    if (n < 0 || (size_t)n >= sizeof(profile_path)) {
+      FH_ERROR("size of profile directory path for profile '%s' (path: %s) is "
+               "greater than "
+               "the maximum allowed path size.",
+               dir_names[i], profile_path);
+      _FH_RETURN_DEFER(FAITH_ERR_IO);
+    }
+
+    struct profile_t *profile = &profiles[i];
+
+    /* hand over the path and per directory allocations to the individual
+     * profiles */
+    profile->path = strdup(profile_path);
+    profile->alias = strdup(dir_names[i]);
+  }
+
+  *o_profiles = profiles;
+defer:
+  for(size_t i = 0; i < *o_n_profiles; i++) {
+    /* roll back the per profile allocations only if profile creation failed */
+    if (_fh_result != FAITH_OK) {
+      free(profiles[i].path);
+      free(profiles[i].alias);
+    }
+
+    free(dir_names[i]);
+  }
+  /* roll back the profiles allocation only if profile creation failed */
+  if (_fh_result != FAITH_OK)
+    free(profiles);
+
+  free(dir_names);
+  return _fh_result;
+}
+
+void profiles_profile_fini(struct profile_t *profile) {
+  assert(profile);
+
+  free(profile->alias);
+  profile->path = NULL;
+
+  free(profile->path);
+  profile->path = NULL;
+}
+void profiles_fini(struct profile_t **profiles, size_t n_profiles) {
+  assert((profiles && *profiles) || (!profiles && !(*profiles)));
+  assert((*profiles && n_profiles > 0) || (!(*profiles) && n_profiles == 0));
+
+  struct profile_t* profiles_val = *profiles;
+
+  for (size_t i = 0; i < n_profiles; i++) {
+    profiles_profile_fini(&profiles_val[i]);
+  }
+
+  free(profiles_val);
+  *profiles = NULL;
 }

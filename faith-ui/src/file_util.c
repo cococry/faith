@@ -1,4 +1,7 @@
+#define _SUBSYS_NAME "FILE_UTIL"
+
 #include "file_util.h"
+#include "log.h"
 #include <asm-generic/errno-base.h>
 #include <assert.h>
 #include <dirent.h>
@@ -150,15 +153,15 @@ char *file_util_app_data_dir_get_path(void) {
     data_home = path;
   }
   if (!data_home) {
-    fprintf(stderr, "error: failed to set data directory path\n");
+    FH_ERROR("failed to set data directory path");
     return NULL;
   }
 
   char data_dir[PATH_MAX];
   int  n = snprintf(data_dir, sizeof(data_dir), "%s/%s/", data_home, app_name);
   if (n < 0 || (size_t)n >= sizeof(data_dir)) {
-    fprintf(stderr, "error: size of faith data directory path is greater than "
-                    "the maximum allowed path size.\n");
+    FH_ERROR("size of faith data directory path is greater than "
+             "the maximum allowed path size.");
     return NULL;
   }
 

@@ -1,4 +1,5 @@
 #include "profiles.h"
+#include "src/log.h"
 #include <stdlib.h>
 
 typedef struct {
@@ -9,15 +10,20 @@ int main(void) {
   char *path = profiles_get_or_create_root_dir_path();
 
   printf("root path: %s\n", path);
-  char **profiles = NULL;
+  struct profile_t* profiles = NULL;
   size_t n_profiles = 0;
-  profiles_discover(path, &profiles, &n_profiles);
-  printf("discovered directories:\n");
-  for (size_t i = 0; i < n_profiles; i++) {
-    printf("%s\n", profiles[i]);
+  if(profiles_discover(path, &profiles, &n_profiles) != FAITH_OK) {
+    FH_ERROR("failed to discover profiles");
   }
-  free(path);
-  free(profiles);
+  printf("discovered %zu profiles:\n", n_profiles);
+  for (size_t i = 0; i < n_profiles; i++) {
+    printf("=================================\n");
+    printf("alias: %s\n", profiles[i].alias);
+    printf("path: %s\n", profiles[i].path);
+    printf("=================================\n");
+  }
+  printf("fini.\n");
+  profiles_fini(&profiles, n_profiles);
 
   return EXIT_SUCCESS;
 }
