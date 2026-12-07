@@ -1,11 +1,8 @@
 # faith
 
-> [!WARNING]
-> faith is in active pre-alpha development and is, from a user's point of view, currently unusable for its intended purpose.
->  However, this will change soon™.
 <img align="left" style="width:200px" src="https://github.com/cococry/faith/blob/main/assets/logo.png" width="200px">
 
-**faith is an instant messenger optimized for security, 
+**faith is an E2EE instant messenger optimized for security, 
 native performance & user customization.**
 
 The ***faith*** [<ins>UI client</ins>](https://github.com/cococry/faith/tree/main/faith-ui) is designed around native, GPU accelerated rendering
@@ -30,6 +27,7 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 ## Current features 
 
 **UI (high level) related:**
+- Full **E2E encryption** with an in-house [MLS (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420.html) implementation
 - All persistent storage is **stored locally and never persistently kept on server DBs**
 - Create unlimited profiles, **each with their own new identity**
 - Create **disposable profiles** with no public identifier
@@ -38,6 +36,7 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - **Fully customize the application** including the font, theme, corner rounding & much more
 - Zoom the UI dynamically with high performance
 - Use the *Quickshell* for fuzzy finding and running actions
+- Easily switchable UI fonts  
     
 **UI (low level) related:**
 - X11/Wayland windowing backend
@@ -66,6 +65,16 @@ supports concurrent networking, implements a custom binary protocol and uses TLS
 - Server acts only as an event router
 - All event **storage is deleted immediately** after the client receives it
 
+**MLS related:**
+- MLS implementation written in C, implementing a tested subset of RFC 9420 
+- Efficient and correct TreeKEM implementation
+- TreeKEM Add/Remove/Update proposals & group commit path
+- Secret Tree implementation with persisted ratchets
+- Protected Welcome messages
+- Uses the MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ciphersuite
+- Securely persisted MLS session state
+- Extensive test vectors, comparing against [cisco/mlspp](https://github.com/cisco/mlspp/tree/main)
+
 ## Build & Run
 
 To run faith, you will first need to start the local development server. This will run two API servers
@@ -90,6 +99,8 @@ cargo run
 For native builds, run `./scripts/build.sh` from the project root.
 Native programs link `libfaith_client.a` and `libfaith_mls.a` in the same
 linker group, followed by `libfaith_proto.a`.
+
+### Running MLS tests
 Run the MLS interoperability vectors with an external MLSpp checkout.
 
 ```console

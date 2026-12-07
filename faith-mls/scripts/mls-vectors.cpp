@@ -1719,21 +1719,21 @@ void check_persisted_join_key(mls::CipherSuite suite,
           "RFC 9420 @5.2 KeyPackageRef matches MLSpp");
 
   faith_mls_sessions_t *sessions = nullptr;
-  require(_faith_mls_sessions_create(&sessions) == FAITH_OK &&
-              _faith_mls_sessions_storage(sessions, store_path.c_str(),
+  require(faith_mls_sessions_create(&sessions) == FAITH_OK &&
+              faith_mls_sessions_storage(sessions, store_path.c_str(),
                                           identity_private.data()) ==
                   FAITH_OK &&
-              _faith_mls_sessions_keypackage_add(sessions, &key) == FAITH_OK,
+              faith_mls_sessions_keypackage_add(sessions, &key) == FAITH_OK,
           "store encrypted KeyPackage state");
-  _faith_mls_sessions_destroy(sessions);
+  faith_mls_sessions_destroy(sessions);
 
   sessions = nullptr;
   faith_mls_join_key_t restored{};
   require(
-      _faith_mls_sessions_create(&sessions) == FAITH_OK &&
-          _faith_mls_sessions_storage(sessions, store_path.c_str(),
+      faith_mls_sessions_create(&sessions) == FAITH_OK &&
+          faith_mls_sessions_storage(sessions, store_path.c_str(),
                                       identity_private.data()) == FAITH_OK &&
-          _faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
+          faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
               FAITH_OK &&
           !std::memcmp(&key, &restored, sizeof(key)),
       "restore encrypted KeyPackage state after restart");
@@ -1741,9 +1741,9 @@ void check_persisted_join_key(mls::CipherSuite suite,
   require(rename(store_path.c_str(), backup.c_str()) == 0 &&
               mkdir(store_path.c_str(), 0700) == 0,
           "block the next atomic state replacement");
-  require(_faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
+  require(faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
                   FAITH_ERR_IO &&
-              _faith_mls_sessions_keypackage_get(sessions, ref.data(),
+              faith_mls_sessions_keypackage_get(sessions, ref.data(),
                                                  &restored) == FAITH_OK &&
               !std::memcmp(&key, &restored, sizeof(key)),
           "a failed save rolls back pending KeyPackage consumption");
@@ -1751,20 +1751,20 @@ void check_persisted_join_key(mls::CipherSuite suite,
               rename(backup.c_str(), store_path.c_str()) == 0,
           "unblock atomic state replacement");
 
-  require(_faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
+  require(faith_mls_sessions_keypackage_discard(sessions, ref.data()) ==
               FAITH_OK,
           "discard consumed KeyPackage");
-  _faith_mls_sessions_destroy(sessions);
+  faith_mls_sessions_destroy(sessions);
 
   sessions = nullptr;
   require(
-      _faith_mls_sessions_create(&sessions) == FAITH_OK &&
-          _faith_mls_sessions_storage(sessions, store_path.c_str(),
+      faith_mls_sessions_create(&sessions) == FAITH_OK &&
+          faith_mls_sessions_storage(sessions, store_path.c_str(),
                                       identity_private.data()) == FAITH_OK &&
-          _faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
+          faith_mls_sessions_keypackage_get(sessions, ref.data(), &restored) ==
               FAITH_ERR_NOT_FOUND,
       "persist KeyPackage consumption");
-  _faith_mls_sessions_destroy(sessions);
+  faith_mls_sessions_destroy(sessions);
   OPENSSL_cleanse(&key, sizeof(key));
   OPENSSL_cleanse(&restored, sizeof(restored));
 }

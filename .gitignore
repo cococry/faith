@@ -33,3 +33,4 @@ temp/
 /faith-client/rust/*/Cargo.lock
 
 /faith-ui/vendor/runara
+/faith-ui/rust-reference

@@ -1260,7 +1260,7 @@ cleanup:
 /* ====== PUBLIC API ====== */
 /* ======================== */
 
-faith_status_code_t _faith_mls_sessions_create(faith_mls_sessions_t **out) {
+faith_status_code_t faith_mls_sessions_create(faith_mls_sessions_t **out) {
   if (!out)
     return FAITH_ERR_INVALID;
 
@@ -1277,7 +1277,7 @@ faith_status_code_t _faith_mls_sessions_create(faith_mls_sessions_t **out) {
   return FAITH_OK;
 }
 
-faith_status_code_t _faith_mls_sessions_storage(
+faith_status_code_t faith_mls_sessions_storage(
     faith_mls_sessions_t *sessions, const char *path,
     const uint8_t identity_private[FAITH_ED25519_PRIVATE_KEY_SIZE]) {
   if (!sessions || !identity_private)
@@ -1303,7 +1303,7 @@ faith_status_code_t _faith_mls_sessions_storage(
 }
 
 faith_status_code_t
-_faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
+faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
                               faith_client_t       *client) {
   if (!sessions || !client)
     return FAITH_ERR_INVALID;
@@ -1336,7 +1336,7 @@ _faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
 }
 
 faith_status_code_t
-_faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
+faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
                                    const faith_mls_join_key_t *key) {
   if (!sessions || !key)
     return FAITH_ERR_INVALID;
@@ -1382,7 +1382,7 @@ _faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_keypackage_get(
+faith_status_code_t faith_mls_sessions_keypackage_get(
     faith_mls_sessions_t *sessions,
     const uint8_t         ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],
     faith_mls_join_key_t *out) {
@@ -1402,7 +1402,7 @@ faith_status_code_t _faith_mls_sessions_keypackage_get(
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_keypackage_discard(
+faith_status_code_t faith_mls_sessions_keypackage_discard(
     faith_mls_sessions_t *sessions,
     const uint8_t         ref[FAITH_MLS_KEYPACKAGE_REF_SIZE]) {
   if (!sessions || !ref)
@@ -1441,7 +1441,7 @@ faith_status_code_t _faith_mls_sessions_keypackage_discard(
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_enable(
+faith_status_code_t faith_mls_sessions_enable(
     faith_mls_sessions_t *sessions, const faith_conversation_id_t *conversation,
     const faith_auth_id_t *inviter, bool disclose_username) {
   if (!sessions || !conversation)
@@ -1474,7 +1474,7 @@ faith_status_code_t _faith_mls_sessions_enable(
   return rc;
 }
 
-bool _faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
+bool faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
                                  const faith_conversation_id_t *conversation) {
   pthread_mutex_lock(&sessions->lock);
   const faith_mls_session_t *session =
@@ -1486,7 +1486,7 @@ bool _faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
 }
 
 faith_status_code_t
-_faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
+faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
                                  const char           *username) {
   size_t size = username ? strnlen(username, FAITH_USERNAME_MAX + 1) : 0;
   if (!sessions || !faith_username_valid(username, size))
@@ -1502,7 +1502,7 @@ _faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
   return FAITH_OK;
 }
 
-faith_status_code_t _faith_mls_sessions_epoch_ready(
+faith_status_code_t faith_mls_sessions_epoch_ready(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_conversation_id_t *conversation, uint64_t epoch, bool *ready) {
   *ready = false;
@@ -1531,7 +1531,7 @@ faith_status_code_t _faith_mls_sessions_epoch_ready(
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_deliver(
+faith_status_code_t faith_mls_sessions_deliver(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_group_packet_t *packet, const faith_auth_id_t *targets,
     size_t count, bool *handled) {
@@ -1614,7 +1614,7 @@ done:
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_application_event(
+faith_status_code_t faith_mls_sessions_application_event(
     faith_mls_sessions_t *sessions, faith_client_t *client, uint64_t sequence,
     const faith_mls_message_wrapper_t *wrapper, bool *handled) {
   *handled = false;
@@ -1715,7 +1715,7 @@ faith_status_code_t _faith_mls_sessions_application_event(
   return rc;
 }
 
-void _faith_mls_sessions_destroy(faith_mls_sessions_t *sessions) {
+void faith_mls_sessions_destroy(faith_mls_sessions_t *sessions) {
   if (!sessions)
     return;
 
@@ -1736,7 +1736,7 @@ void _faith_mls_sessions_destroy(faith_mls_sessions_t *sessions) {
   free(sessions);
 }
 
-faith_status_code_t _faith_mls_sessions_group_event(
+faith_status_code_t faith_mls_sessions_group_event(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_group_packet_t *packet, bool enabled) {
   if (!sessions || !client || !packet)
@@ -1803,7 +1803,7 @@ faith_status_code_t _faith_mls_sessions_group_event(
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_message_event(
+faith_status_code_t faith_mls_sessions_message_event(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     faith_event_codec_type_t type, const faith_mls_message_wrapper_t *wrapper) {
   if (!sessions || !client || !wrapper)
@@ -1887,7 +1887,7 @@ faith_status_code_t _faith_mls_sessions_message_event(
   return rc;
 }
 
-faith_status_code_t _faith_mls_sessions_group_update(
+faith_status_code_t faith_mls_sessions_group_update(
     faith_mls_sessions_t *sessions, faith_client_t *client,
     const faith_group_packet_t *packet, const faith_auth_id_t *targets,
     size_t target_count, bool *handled) {
