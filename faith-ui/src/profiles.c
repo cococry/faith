@@ -3,24 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-char* profiles_get_root_path(void) {
-  static char path[PATH_MAX];
-  char       *data_home = getenv("XDG_DATA_HOME");
-  const char *home = getenv("HOME");
-
-  const char* app_name = "faith";
-
-  // Use XDG_DATA_HOME if set, otherwise fallback to ~/.local/share
-  if (!data_home && home) {
-    snprintf(path, sizeof(path), "%s/.local/share", home);
-    data_home = path;
-  }
-  if (!data_home)
-    return NULL;
-
-  char profiles_dir[PATH_MAX];
-  int  n = snprintf(profiles_dir, sizeof(profiles_dir), "%s/%s/profiles",
-                    data_home, app_name);
+char               *profiles_get_or_create_root_dir_path(void) {
+  char *data_dir = file_util_app_data_dir_get_path();
+  char  profiles_dir[PATH_MAX];
+  int n = snprintf(profiles_dir, sizeof(profiles_dir), "%sprofiles", data_dir);
   if (n < 0 || (size_t)n >= sizeof(profiles_dir)) {
     fprintf(stderr, "error: size of profiles directory path is greater than "
                     "the maximum allowed path size.\n");
@@ -29,9 +15,9 @@ char* profiles_get_root_path(void) {
 
   bool is_dir = false;
   bool exists = file_util_dir_exists(profiles_dir, &is_dir) == FAITH_OK;
-  if (!is_dir) {
+  if (exists && !is_dir) {
     fprintf(stderr,
-            "error: profiles root directory at '%s' is not a directory.",
+            "error: profiles root directory at '%s' exists but is not a directory.",
             profiles_dir);
     return NULL;
   }

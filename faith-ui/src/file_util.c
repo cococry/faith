@@ -10,30 +10,31 @@
 #include <string.h>
 #include <sys/stat.h>
 
-faith_status_code_t file_util_dir_exists(const char* path, bool* o_is_dir) {
+faith_status_code_t file_util_dir_exists(const char *path, bool *o_is_dir) {
   assert(path);
 
   struct stat st = {0};
-  int st_ret = stat(path, &st);
-  if(st_ret != 0) {
+  int         st_ret = stat(path, &st);
+  if (st_ret != 0) {
     return FAITH_ERR_IO;
   }
 
   bool is_dir = S_ISDIR(st.st_mode);
   if (o_is_dir)
-    *o_is_dir = is_dir; 
+    *o_is_dir = is_dir;
 
-  return is_dir ? FAITH_OK : FAITH_ERR_IO; 
+  return is_dir ? FAITH_OK : FAITH_ERR_IO;
 }
 
-faith_status_code_t file_util_dir_create(const char *path, int perm, bool recursive) {
+faith_status_code_t file_util_dir_create(const char *path, int perm,
+                                         bool recursive) {
   if (!recursive)
     return mkdir(path, (__mode_t)perm) == 0 ? FAITH_OK : FAITH_ERR_IO;
 
   char tmp[PATH_MAX];
 
   assert(path && *path);
-  assert(strlen(path) >= sizeof(tmp));
+  assert(strlen(path) < sizeof(tmp));
 
   strcpy(tmp, path);
 
@@ -66,7 +67,8 @@ faith_status_code_t file_util_dir_create(const char *path, int perm, bool recurs
   return FAITH_OK;
 }
 
-faith_status_code_t file_util_dir_list_dirs(const char *path, char ***o_dirs, size_t *o_n_dirs) {
+faith_status_code_t file_util_dir_list_dirs(const char *path, char ***o_dirs,
+                                            size_t *o_n_dirs) {
   *o_dirs = NULL;
   *o_n_dirs = 0;
 
@@ -133,4 +135,32 @@ fail: {
   errno = saved_errno;
   return FAITH_ERR_IO;
 }
+}
+
+char *file_util_app_data_dir_get_path(void) {
+  char        path[PATH_MAX];
+  char       *data_home = getenv("XDG_DATA_HOME");
+  const char *home = getenv("HOME");
+
+  const char *app_name = "faith";
+
+  // Use XDG_DATA_HOME if set, otherwise fallback to ~/.local/share
+  if (!data_home && home) {
+    snprintf(path, sizeof(path), "%s/.local/share", home);
+    data_home = path;
+  }
+  if (!data_home) {
+    fprintf(stderr, "error: failed to set data directory path\n"); 
+    return NULL;
+  }
+
+  char data_dir[PATH_MAX];
+  int  n = snprintf(data_dir, sizeof(data_dir), "%s/%s/", data_home, app_name);
+  if (n < 0 || (size_t)n >= sizeof(data_dir)) {
+    fprintf(stderr, "error: size of faith data directory path is greater than "
+                    "the maximum allowed path size.\n");
+    return NULL;
+  }
+
+  return strdup(data_dir);
 }
