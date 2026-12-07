@@ -154,10 +154,7 @@ void profiles_profile_fini(struct profile_t *profile) {
   assert(profile);
 
   free(profile->alias);
-  profile->path = NULL;
-
   free(profile->path);
-  profile->path = NULL;
 }
 
 void profiles_fini(struct profile_t **profiles, size_t n_profiles) {

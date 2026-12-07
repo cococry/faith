@@ -14,7 +14,8 @@
 #define BUILD_FOLDER  "./build/"
 #define OBJECT_FOLDER BUILD_FOLDER "obj/"
 
-static const char *source_names[] = {"main", "core/profiles", "core/file_util", "core/log"};
+static const char *source_names[] = {"main", "core/profiles", "core/file_util",
+                                     "core/log", "ui/window"};
 
 #define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
 
@@ -118,6 +119,7 @@ static bool required_files_exist(void) {
   for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
     char c_file[PATH_MAX];
     snprintf(c_file, sizeof(c_file), "src/%s.c", source_names[i]);
+
     if (!nob_file_exists(c_file)) {
       nob_log(ERROR, "Source file is missing: %s", c_file);
       return false;
@@ -126,25 +128,21 @@ static bool required_files_exist(void) {
 
   if (!nob_file_exists(FAITH_CLIENT_HEADER)) {
     nob_log(ERROR, "Client header is missing: %s", FAITH_CLIENT_HEADER);
-
     return false;
   }
 
   if (!nob_file_exists(FAITH_CLIENT_LIBRARY)) {
     nob_log(ERROR, "Client library is missing: %s", FAITH_CLIENT_LIBRARY);
-
     return false;
   }
 
   if (!nob_file_exists(FAITH_PROTO_HEADER)) {
     nob_log(ERROR, "Protocol header is missing: %s", FAITH_PROTO_HEADER);
-
     return false;
   }
 
   if (!nob_file_exists(FAITH_PROTO_LIBRARY)) {
     nob_log(ERROR, "Protocol library is missing: %s", FAITH_PROTO_LIBRARY);
-
     return false;
   }
 
@@ -211,7 +209,7 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
   nob_cmd_append(&cmd, "-fPIC");
 #endif
 
-  nob_cmd_append(&cmd, "-I.", "-I" FAITH_PROTO_INCLUDE,
+  nob_cmd_append(&cmd, "-Isrc/", "-I" FAITH_PROTO_INCLUDE,
                  "-I" FAITH_CLIENT_INCLUDE, "-I" RUNARA_INCLUDE,
                  "-I../third_party/", "-c", source, "-o", object);
 
@@ -233,14 +231,17 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
     nob_cmd_append(&cmd, objects[i]);
   }
 
-  nob_cmd_append(&cmd, FAITH_CLIENT_LIBRARY, FAITH_PROTO_LIBRARY,
-                 RUNARA_LIBRARY,
+  nob_cmd_append(
+      &cmd, FAITH_CLIENT_LIBRARY, FAITH_PROTO_LIBRARY, RUNARA_LIBRARY,
 
-                 /* faith dependencies */
-                 "-lssl", "-lcrypto", "-lpthread", "-lsqlite3",
+      /* Faith dependencies */
+      "-lssl", "-lcrypto", "-lsqlite3",
 
-                 /* Runara dependencies */
-                 "-lcglm", "-lGL", "-lvulkan", "-lshaderc", "-lstdc++", "-lm");
+      /* GLFW */
+      "-lglfw",
+
+      /* Runara dependencies */
+      "-lGL", "-lvulkan", "-lshaderc_shared", "-lstdc++", "-lm", "-lpthread");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -274,6 +275,7 @@ static bool build(void) {
 
     const char *name = strrchr(source_names[i], '/');
     name = name ? name + 1 : source_names[i];
+
     snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o", name);
 
     if (!_nob_compile_source_async(&procs, source, objects[i]))
@@ -321,7 +323,7 @@ int main(int argc, char **argv) {
   commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
-              "Build the static faith protocol library")) {
+              "Build the faith UI executable")) {
     const bool ok = build();
     nob_da_free(commands);
 
