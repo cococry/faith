@@ -14,7 +14,7 @@
 #define BUILD_FOLDER  "./build/"
 #define OBJECT_FOLDER BUILD_FOLDER "obj/"
 
-static const char *source_names[] = {"main", "profiles", "file_util", "log"};
+static const char *source_names[] = {"main", "core/profiles", "core/file_util", "core/log"};
 
 #define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
 
@@ -272,8 +272,9 @@ static bool build(void) {
 
     snprintf(source, sizeof(source), "src/%s.c", source_names[i]);
 
-    snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o",
-             source_names[i]);
+    const char *name = strrchr(source_names[i], '/');
+    name = name ? name + 1 : source_names[i];
+    snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o", name);
 
     if (!_nob_compile_source_async(&procs, source, objects[i]))
       goto cleanup;

@@ -4,7 +4,7 @@
 
 #include "log.h"
 #include "profiles.h"
-#include "src/file_util.h"
+#include "file_util.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -43,6 +43,10 @@ char *profiles_get_or_create_root_dir_path(void) {
              strerror(errno));
     return NULL;
   }
+
+  assert(file_util_dir_exists(profiles_dir, &is_dir) == FAITH_OK &&
+         file_util_dir_is_owned_by_user(profiles_dir));
+  assert(is_dir);
 
   return strdup(profiles_dir);
 }
@@ -155,6 +159,7 @@ void profiles_profile_fini(struct profile_t *profile) {
   free(profile->path);
   profile->path = NULL;
 }
+
 void profiles_fini(struct profile_t **profiles, size_t n_profiles) {
   assert((profiles && *profiles) || (!profiles && !(*profiles)));
   assert((*profiles && n_profiles > 0) || (!(*profiles) && n_profiles == 0));

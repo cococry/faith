@@ -1,5 +1,5 @@
-#include "profiles.h"
-#include "src/log.h"
+#include "core/log.h"
+#include "core/profiles.h"
 #include <stdlib.h>
 
 typedef struct {

@@ -31,3 +31,4 @@ cd faith-server
 cd ..
 build_project faith-mls || exit 1
 build_project faith-client
+build_project faith-ui
