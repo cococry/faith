@@ -6,7 +6,16 @@
 #define _SUBSYS_NAME "UI"
 #endif
 
-typedef enum { FH_LL_INFO, FH_LL_WARN, FH_LL_ERROR, FH_LL_COUNT } log_level_t;
+struct rn_log_options_t;
+
+typedef enum {
+  FH_LL_TRACE,
+  FH_LL_INFO,
+  FH_LL_WARN,
+  FH_LL_ERROR,
+  FH_LL_FATAL,
+  FH_LL_COUNT,
+} log_level_t;
 
 #define FH_INFO(...)                                                           \
   log_write(FH_LL_INFO, _SUBSYS_NAME, __func__, __FILE__, __LINE__, __VA_ARGS__)
@@ -16,9 +25,9 @@ typedef enum { FH_LL_INFO, FH_LL_WARN, FH_LL_ERROR, FH_LL_COUNT } log_level_t;
   log_write(FH_LL_ERROR, _SUBSYS_NAME, __func__, __FILE__, __LINE__,           \
             __VA_ARGS__)
 
-bool log_set_file(const char *path);
-
-void log_close(void);
+bool                    log_init(bool logfile, bool verbose, bool quiet);
+struct rn_log_options_t log_runara_options(void);
+void                    log_close(void);
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 6, 7)))

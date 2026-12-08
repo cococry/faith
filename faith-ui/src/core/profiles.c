@@ -156,7 +156,7 @@ void profiles_profile_fini(struct profile_t *profile) {
 }
 
 void profiles_fini(struct profile_t **profiles, size_t n_profiles) {
-  assert((profiles && *profiles) || (!profiles && !(*profiles)));
+  assert(profiles);
   assert((*profiles && n_profiles > 0) || (!(*profiles) && n_profiles == 0));
 
   struct profile_t *profiles_val = *profiles;

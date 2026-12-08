@@ -11,6 +11,25 @@
 
 #include <runara/runara.h>
 
+static void _window_refresh_callback(GLFWwindow *window);
+static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
+                                                int height);
+
+static void _window_refresh_callback(GLFWwindow *window) {
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+
+  if (state)
+    _FH_CHECK_SCOPED(application_render_frame(state));
+}
+
+static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
+                                                int height) {
+  (void)width;
+  (void)height;
+
+  _window_refresh_callback(window);
+}
+
 faith_status_code_t window_init_windowing(void) {
   if (glfwInit() != GLFW_TRUE)
     return FAITH_ERR_INVALID;
@@ -20,8 +39,9 @@ faith_status_code_t window_init_windowing(void) {
 void window_fini_windowing(void) { glfwTerminate(); }
 
 struct window_t *window_create(uint32_t width, uint32_t height,
-                               const char *title) {
-  assert(width != 0 && height != 0);
+                               const char                 *title,
+                               struct application_state_t *app) {
+  assert(width != 0 && height != 0 && app);
 
   struct window_t *win = calloc(1, sizeof(*win));
   if (!win) {
@@ -38,6 +58,13 @@ struct window_t *window_create(uint32_t width, uint32_t height,
   }
 
   glfwMakeContextCurrent(win->glfw);
+
+  glfwSetWindowUserPointer(win->glfw, app);
+
+  glfwSetWindowRefreshCallback(win->glfw, _window_refresh_callback);
+
+  glfwSetFramebufferSizeCallback(win->glfw,
+                                 _window_framebuffer_resize_callback);
 
   return win;
 }
