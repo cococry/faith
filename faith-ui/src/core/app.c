@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "faith-proto/core/core.h"
 #include "runara/runara.h"
+#include "runara/vulkan.h"
 #include "ui/window.h"
 
 #define LEIF_IMPLEMENTATION
@@ -25,6 +26,8 @@ struct application_state_t {
   bool             needs_redraw;
 
   struct lf_state_t *leif;
+
+  struct rn_vk_managed_surface_t* vk_surface;
 };
 
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
@@ -78,11 +81,24 @@ static faith_status_code_t _app_init_window(struct application_state_t *app) {
 static faith_status_code_t _app_init_render(struct application_state_t *app) {
   assert(app);
 
+  const struct rn_vk_init_options_t vk = {
+      .mode = RN_VK_TARGET_MANAGED,
+      .user = app->win->glfw,
+      .instance_extensions = window_vk_get_extensions,
+  };
+
+  const struct rn_vk_surface_impl_t surface_impl = {
+      .user = app->win->glfw,
+      .create_vk_surface = window_vk_create_surface,
+      .framebuffer_size = window_get_framebuffer_size_cb,
+  };
+
   struct rn_init_options_t runara_options = {
-      .render_backend = RN_RENDER_BACKEND_OPENGL,
-      .gl_load_proc = window_gl_load_proc,
+      .render_backend = RN_RENDER_BACKEND_VULKAN,
+      .vk_options = &vk,
       .log = log_runara_options(),
   };
+
   struct lf_init_options_t leif_options = {
       .log_verbose = runara_options.log.verbose,
       .log_quiet = runara_options.log.quiet,
@@ -91,8 +107,30 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
 
   app->leif = lf_state_init(&leif_options);
   if (!app->leif) {
-    FH_ERROR("failed to initialize Leif");
-    return FAITH_ERR_INVALID;
+    FH_ERROR(
+        "failed to initialize Leif with Vulkan renderer. Trying OpenGL...");
+
+    struct rn_init_options_t runara_options_gl = {
+        .render_backend = RN_RENDER_BACKEND_OPENGL,
+        .gl_load_proc = window_gl_load_proc,
+        .log = log_runara_options(),
+    };
+    leif_options.runara_options = &runara_options_gl;
+    app->leif = lf_state_init(&leif_options);
+
+    FH_INFO("OpenGL fallback renderer successfully initialized.");
+
+    if (!app->leif) {
+      return FAITH_ERR_INVALID;
+    }
+  } else {
+    struct rn_state_t* rn = lf_runara_state(app->leif);
+    if (rn_vk_surface_create(rn, &surface_impl,
+                             &app->vk_surface) != RN_OK) {
+      return FAITH_ERR_INVALID;
+    }
+
+    rn_vk_surface_set_current(rn, app->vk_surface);
   }
 
   void *font = lf_font_load(app->leif, FAITH_UI_FONT_PATH, 24, 0);

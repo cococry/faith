@@ -104,3 +104,21 @@ void *window_gl_load_proc(const char *name) {
 
   return proc.pointer;
 }
+
+const char *const *window_vk_get_extensions(void *user, uint32_t *count) {
+  (void)user;
+  return glfwGetRequiredInstanceExtensions(count);
+}
+VkResult window_vk_create_surface(void *user, VkInstance instance,
+                                  VkSurfaceKHR *vk_surface) {
+  return glfwCreateWindowSurface(instance, (GLFWwindow *)user, NULL,
+                                 vk_surface);
+}
+
+void window_get_framebuffer_size_cb(void *user, uint32_t *width,
+                                    uint32_t *height) {
+  int w = 0, h = 0;
+  glfwGetFramebufferSize((GLFWwindow *)user, &w, &h);
+  *width = w > 0 ? (uint32_t)w : 0;
+  *height = h > 0 ? (uint32_t)h : 0;
+}

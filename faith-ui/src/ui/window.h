@@ -2,6 +2,7 @@
 
 #include "core/app.h"
 #include "faith-proto/core/core.h"
+#define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 #include <stdbool.h>
 
@@ -28,3 +29,13 @@ void window_swap_buffers(struct window_t *win);
 void window_fini(struct window_t **win);
 
 void *window_gl_load_proc(const char *name);
+
+
+const char *const *window_vk_get_extensions(void *user, uint32_t *count);
+
+VkResult window_vk_create_surface(void *user, VkInstance instance,
+                                   VkSurfaceKHR *vk_surface);
+
+
+void window_get_framebuffer_size_cb(void *user, uint32_t *width,
+                                  uint32_t *height);
