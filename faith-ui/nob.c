@@ -35,9 +35,7 @@ static const char *source_names[] = {"main",           "core/profiles",
 
 #define VENDOR_FOLDER  "vendor"
 #define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
-#define RUNARA_BUILD   RUNARA_FOLDER "/build"
 #define RUNARA_INCLUDE RUNARA_FOLDER "/include"
-#define RUNARA_LIBRARY RUNARA_BUILD "/librunara.a"
 
 typedef struct {
   const char *name;
@@ -157,7 +155,8 @@ static bool required_files_exist(void) {
   return true;
 }
 
-static bool ensure_runara_async(Procs *procs) {
+static bool ensure_runara_async(Procs *procs, const char *runara_build,
+                                const char *runara_library, bool release) {
   Cmd  cmd = {0};
   bool result = false;
 
@@ -177,11 +176,14 @@ static bool ensure_runara_async(Procs *procs) {
     cmd.count = 0;
   }
 
-  if (!nob_file_exists(RUNARA_BUILD)) {
+  if (!nob_file_exists(nob_temp_sprintf("%s/build.ninja", runara_build))) {
     nob_log(INFO, "Configuring Runara");
 
-    nob_cmd_append(&cmd, "meson", "setup", RUNARA_BUILD, RUNARA_FOLDER,
-                   "-Dmodules=text", "-Dbackends=all", "-Dbuildtype=release");
+    nob_cmd_append(&cmd, "meson", "setup", runara_build, RUNARA_FOLDER,
+                   "-Dmodules=text", "-Dbackends=all");
+
+    if (release)
+      nob_cmd_append(&cmd, "-Dbuildtype=release");
 
     if (!nob_cmd_run(&cmd))
       goto cleanup;
@@ -189,14 +191,14 @@ static bool ensure_runara_async(Procs *procs) {
     cmd.count = 0;
   }
 
-  if (nob_file_exists(RUNARA_LIBRARY)) {
+  if (nob_file_exists(runara_library)) {
     result = true;
     goto cleanup;
   }
 
   nob_log(INFO, "Building Runara");
 
-  nob_cmd_append(&cmd, "meson", "compile", "-C", RUNARA_BUILD);
+  nob_cmd_append(&cmd, "meson", "compile", "-C", runara_build);
 
   result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -207,11 +209,14 @@ cleanup:
 }
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object) {
+                                      const char *object, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
   nob_cc_flags(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-DNDEBUG", "-flto");
 
 #ifndef _WIN32
   nob_cmd_append(&cmd, "-fPIC");
@@ -229,10 +234,15 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 }
 
 static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
-                                    size_t object_count) {
+                                    size_t object_count,
+                                    const char *runara_library, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-flto");
+
   nob_cc_output(&cmd, TEST_EXECUTABLE);
 
   for (size_t i = 0; i < object_count; i++) {
@@ -241,7 +251,7 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
 
   nob_cmd_append(
       &cmd, "-Wl,--start-group", FAITH_CLIENT_LIBRARY, FAITH_MLS_LIBRARY,
-      "-Wl,--end-group", FAITH_PROTO_LIBRARY, RUNARA_LIBRARY,
+      "-Wl,--end-group", FAITH_PROTO_LIBRARY, runara_library,
 
       /* Faith dependencies */
       "-lssl", "-lcrypto", "-lsqlite3",
@@ -259,11 +269,14 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
   return result;
 }
 
-static bool build(void) {
+static bool build(bool release) {
   Procs procs = {0};
   bool  result = false;
 
   char objects[ARRAY_LEN(source_names)][PATH_MAX];
+  const char *runara_build =
+      release ? BUILD_FOLDER "runara-release" : BUILD_FOLDER "runara";
+  const char *runara_library = nob_temp_sprintf("%s/librunara.a", runara_build);
 
   if (!required_files_exist())
     goto cleanup;
@@ -274,7 +287,7 @@ static bool build(void) {
   if (!nob_mkdir_if_not_exists(OBJECT_FOLDER))
     goto cleanup;
 
-  if (!ensure_runara_async(&procs))
+  if (!ensure_runara_async(&procs, runara_build, runara_library, release))
     goto cleanup;
 
   for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
@@ -287,14 +300,15 @@ static bool build(void) {
 
     snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o", name);
 
-    if (!_nob_compile_source_async(&procs, source, objects[i]))
+    if (!_nob_compile_source_async(&procs, source, objects[i], release))
       goto cleanup;
   }
 
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
-  if (!_nob_link_objects_async(&procs, objects, ARRAY_LEN(source_names)))
+  if (!_nob_link_objects_async(&procs, objects, ARRAY_LEN(source_names),
+                               runara_library, release))
     goto cleanup;
 
   if (!nob_procs_flush(&procs))
@@ -332,8 +346,10 @@ int main(int argc, char **argv) {
   commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
-              "Build the faith UI executable")) {
-    const bool ok = build();
+              "Build the faith UI executable") ||
+      command(command_name, &commands, "release", "",
+              "Build the optimized Faith UI executable")) {
+    const bool ok = build(strcmp(command_name, "release") == 0);
     nob_da_free(commands);
 
     return ok ? 0 : 1;

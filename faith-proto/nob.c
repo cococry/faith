@@ -60,9 +60,9 @@ static bool _nob_command_loc(const char *file, int line, const char *arg,
                              Commands *commands, const char *name,
                              const char *signature, const char *description);
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object);
+                                      const char *object, bool release);
 static bool _nob_archive_static_library(void);
-static bool _nob_build(void);
+static bool _nob_build(bool release);
 
 static void _nob_commands_reset(Commands *commands) {
   commands->count = 0;
@@ -127,11 +127,14 @@ static bool _nob_command_loc(const char *file, int line, const char *arg,
 }
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object) {
+                                      const char *object, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
   nob_cc_flags(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-DNDEBUG");
 
 #ifndef _WIN32
   nob_cmd_append(&cmd, "-fPIC");
@@ -179,7 +182,7 @@ cleanup:
   return result;
 }
 
-static bool _nob_build(void) {
+static bool _nob_build(bool release) {
   Procs procs = {0};
   bool  result = false;
 
@@ -195,7 +198,7 @@ static bool _nob_build(void) {
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faith_proto_sources); i++) {
     if (!_nob_compile_source_async(&procs, faith_proto_sources[i],
-                                   faith_proto_objects[i])) {
+                                   faith_proto_objects[i], release)) {
       goto cleanup;
     }
   }
@@ -236,8 +239,10 @@ int main(int argc, char **argv) {
   _nob_commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
-              "Build the static faith protocol library")) {
-    const bool ok = _nob_build();
+              "Build the static faith protocol library") ||
+      command(command_name, &commands, "release", "",
+              "Build the optimized static Faith protocol library")) {
+    const bool ok = _nob_build(strcmp(command_name, "release") == 0);
     nob_da_free(commands);
 
     return ok ? 0 : 1;

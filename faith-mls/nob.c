@@ -14,9 +14,9 @@ static const char *modules[] = {
     "mls_tree", "mls_welcome", "mls_wire",
 };
 
-static bool _nob_build(void);
+static bool _nob_build(bool release);
 
-static bool _nob_build(void) {
+static bool _nob_build(bool release) {
   Cmd   cmd = {0};
   Procs procs = {0};
   bool  result = false;
@@ -28,6 +28,9 @@ static bool _nob_build(void) {
   for (size_t i = 0; i < NOB_ARRAY_LEN(modules); i++) {
     nob_cc(&cmd);
     nob_cc_flags(&cmd);
+
+    if (release)
+      nob_cmd_append(&cmd, "-O3", "-DNDEBUG");
 
 #ifndef _WIN32
     nob_cmd_append(&cmd, "-fPIC");
@@ -73,12 +76,13 @@ int main(int argc, char **argv) {
   shift(argv, argc);
 
   const char *command = argc > 0 ? shift(argv, argc) : "build";
+  const bool release = strcmp(command, "release") == 0;
 
-  if (!strcmp(command, "build"))
-    return _nob_build() ? 0 : 1;
+  if (!strcmp(command, "build") || release)
+    return _nob_build(release) ? 0 : 1;
 
   if (!strcmp(command, "help")) {
-    nob_log(INFO, "Usage: ./nob [build|help]");
+    nob_log(INFO, "Usage: ./nob [build|release|help]");
 
     return 0;
   }

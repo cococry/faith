@@ -9,17 +9,23 @@
 
 #include "faith-proto/core/core.h"
 
-#include <runara/runara.h>
-
+static void _window_close_callback(GLFWwindow *window);
 static void _window_refresh_callback(GLFWwindow *window);
 static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
                                                 int height);
+
+static void _window_close_callback(GLFWwindow *window) {
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+
+  if (state)
+    application_request_close(state);
+}
 
 static void _window_refresh_callback(GLFWwindow *window) {
   struct application_state_t *state = glfwGetWindowUserPointer(window);
 
   if (state)
-    _FH_CHECK_SCOPED(application_render_frame(state));
+    application_request_redraw(state);
 }
 
 static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
@@ -61,16 +67,13 @@ struct window_t *window_create(uint32_t width, uint32_t height,
 
   glfwSetWindowUserPointer(win->glfw, app);
 
+  glfwSetWindowCloseCallback(win->glfw, _window_close_callback);
   glfwSetWindowRefreshCallback(win->glfw, _window_refresh_callback);
 
   glfwSetFramebufferSizeCallback(win->glfw,
                                  _window_framebuffer_resize_callback);
 
   return win;
-}
-
-bool window_should_close(struct window_t *win) {
-  return glfwWindowShouldClose(win->glfw);
 }
 
 void window_set_event_interval(double interval) {

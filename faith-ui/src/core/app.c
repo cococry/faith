@@ -12,6 +12,8 @@ struct application_state_t {
   size_t            n_profiles;
 
   struct window_t *win;
+  bool             running;
+  bool             needs_redraw;
 
   struct rn_state_t *rn;
 };
@@ -99,6 +101,8 @@ application_init(struct application_state_t        **o_app,
     return FAITH_ERR_NOMEM;
   }
 
+  app->running = true;
+
   faith_status_code_t rc = _app_init_profiles(app);
   if (rc == FAITH_OK)
     rc = _app_init_window(app);
@@ -114,13 +118,29 @@ application_init(struct application_state_t        **o_app,
 }
 
 faith_status_code_t application_run(struct application_state_t *app) {
+  app->needs_redraw = true;
 
-  while (!window_should_close(app->win)) {
-    window_wait_events();
+  while (app->running) {
+    if (!app->needs_redraw) {
+      window_wait_events();
+      continue;
+    }
+
+    app->needs_redraw = false;
+    _FH_CHECK_SCOPED(application_render_frame(app));
   }
 
   return FAITH_OK;
 }
+
+void application_request_close(struct application_state_t *app) {
+  app->running = false;
+}
+
+void application_request_redraw(struct application_state_t *app) {
+  app->needs_redraw = true;
+}
+
 void application_fini(struct application_state_t **app) {
   assert(app && *app);
 
@@ -141,7 +161,6 @@ void application_fini(struct application_state_t **app) {
 }
 
 faith_status_code_t application_render_frame(struct application_state_t *app) {
-  rn_begin(app->rn);
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
 
@@ -149,6 +168,8 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
       .x = 0, .y = 0, .width = (uint32_t)w, .height = (uint32_t)h};
 
   rn_canvas_set_bounds(app->rn, &box);
+
+  rn_begin(app->rn);
 
   if (rn_clear_color(app->rn, (rn_color_t){0.2, 0.2, 0.2, 1.0}) != RN_OK) {
     return FAITH_ERR_INVALID;

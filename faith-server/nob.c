@@ -152,14 +152,18 @@ static const char *faithd_objects[] = {
 };
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object);
+                                      const char *object, bool release);
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object) {
+                                      const char *object, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
   nob_cc_flags(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-DNDEBUG", "-flto");
+
   nob_cmd_append(&cmd, "-I/usr/include/postgresql", "-I" FAITH_PROTO_INCLUDE,
                  "-I../third_party/", "-c", source, "-o", object);
 
@@ -174,7 +178,7 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
   return true;
 }
 
-bool build(void) {
+bool build(bool release) {
   Procs procs = {0};
   Cmd   cmd = {0};
   bool  result = false;
@@ -202,7 +206,7 @@ bool build(void) {
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_sources); i++) {
     if (!_nob_compile_source_async(&procs, faithd_sources[i],
-                                   faithd_objects[i]))
+                                   faithd_objects[i], release))
       goto cleanup;
   }
 
@@ -210,6 +214,10 @@ bool build(void) {
     goto cleanup;
 
   nob_cc(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-flto");
+
   nob_cc_output(&cmd, BUILD_FOLDER "faith-server");
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_objects); i++)
@@ -255,8 +263,10 @@ int main(int argc, char **argv) {
   commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
-              "Build the Faith API server")) {
-    if (!build())
+              "Build the Faith API server") ||
+      command(command_name, &commands, "release", "",
+              "Build the optimized Faith API server")) {
+    if (!build(strcmp(command_name, "release") == 0))
       return 1;
 
     return 0;

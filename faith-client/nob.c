@@ -106,15 +106,18 @@ static const char *faith_client_sources[] = {"src/client.c"};
 static const char *faith_client_objects[] = {OBJECT_FOLDER "client.o"};
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object);
+                                      const char *object, bool release);
 static bool _nob_archive_static_library(void);
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object) {
+                                      const char *object, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
   nob_cc_flags(&cmd);
+
+  if (release)
+    nob_cmd_append(&cmd, "-O3", "-DNDEBUG");
 
 #ifndef _WIN32
   nob_cmd_append(&cmd, "-fPIC");
@@ -163,7 +166,7 @@ cleanup:
   return result;
 }
 
-bool build(void) {
+bool build(bool release) {
   Procs procs = {0};
   bool  result = false;
 
@@ -203,7 +206,7 @@ bool build(void) {
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faith_client_sources); i++) {
     if (!_nob_compile_source_async(&procs, faith_client_sources[i],
-                                   faith_client_objects[i]))
+                                   faith_client_objects[i], release))
       goto cleanup;
   }
 
@@ -246,8 +249,10 @@ int main(int argc, char **argv) {
   commands_reset(&commands);
 
   if (command(command_name, &commands, "build", "",
-              "Build the native Faith client library")) {
-    bool result = build();
+              "Build the native Faith client library") ||
+      command(command_name, &commands, "release", "",
+              "Build the optimized native Faith client library")) {
+    bool result = build(strcmp(command_name, "release") == 0);
     nob_da_free(commands);
 
     return result ? 0 : 1;
