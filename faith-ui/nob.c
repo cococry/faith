@@ -15,13 +15,15 @@
 #define OBJECT_FOLDER BUILD_FOLDER "obj/"
 
 static const char *source_names[] = {"main", "core/profiles", "core/file_util",
-                                     "core/log", "ui/window"};
+                                     "core/log", "core/app", "ui/window"};
 
 #define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
 
 #define FAITH_CLIENT_INCLUDE "../faith-client/include"
 #define FAITH_CLIENT_HEADER  FAITH_CLIENT_INCLUDE "/faith-client/client.h"
 #define FAITH_CLIENT_LIBRARY "../faith-client/build/libfaith_client.a"
+
+#define FAITH_MLS_LIBRARY "../faith-mls/build/libfaith_mls.a"
 
 #define FAITH_PROTO_INCLUDE "../faith-proto/include"
 #define FAITH_PROTO_HEADER  FAITH_PROTO_INCLUDE "/faith-proto/codec/codec.h"
@@ -136,6 +138,11 @@ static bool required_files_exist(void) {
     return false;
   }
 
+  if (!nob_file_exists(FAITH_MLS_LIBRARY)) {
+    nob_log(ERROR, "MLS library is missing: %s", FAITH_MLS_LIBRARY);
+    return false;
+  }
+
   if (!nob_file_exists(FAITH_PROTO_HEADER)) {
     nob_log(ERROR, "Protocol header is missing: %s", FAITH_PROTO_HEADER);
     return false;
@@ -232,7 +239,8 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
   }
 
   nob_cmd_append(
-      &cmd, FAITH_CLIENT_LIBRARY, FAITH_PROTO_LIBRARY, RUNARA_LIBRARY,
+      &cmd, "-Wl,--start-group", FAITH_CLIENT_LIBRARY, FAITH_MLS_LIBRARY,
+      "-Wl,--end-group", FAITH_PROTO_LIBRARY, RUNARA_LIBRARY,
 
       /* Faith dependencies */
       "-lssl", "-lcrypto", "-lsqlite3",
