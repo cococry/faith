@@ -37,6 +37,46 @@ static const char *source_names[] = {"main",           "core/profiles",
 #define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
 #define RUNARA_INCLUDE RUNARA_FOLDER "/include"
 
+/* runara text and faith-client each have their own stb_ds implementation */
+#define RUNARA_STBDS_SYMBOL(name) "'-D" #name "=rn_" #name "',"
+static const char runara_c_args[] = "-Dc_args=[" RUNARA_STBDS_SYMBOL(
+    stbds_arrfreef) RUNARA_STBDS_SYMBOL(stbds_arrgrowf)
+    RUNARA_STBDS_SYMBOL(stbds_hash_bytes) RUNARA_STBDS_SYMBOL(stbds_hash_string)
+        RUNARA_STBDS_SYMBOL(stbds_hmdel_key) RUNARA_STBDS_SYMBOL(
+            stbds_hmfree_func) RUNARA_STBDS_SYMBOL(stbds_hmget_key)
+            RUNARA_STBDS_SYMBOL(stbds_hmget_key_ts)
+                RUNARA_STBDS_SYMBOL(stbds_hmput_default)
+                    RUNARA_STBDS_SYMBOL(stbds_hmput_key)
+                        RUNARA_STBDS_SYMBOL(stbds_rand_seed)
+                            RUNARA_STBDS_SYMBOL(stbds_shmode_func)
+                                RUNARA_STBDS_SYMBOL(stbds_stralloc)
+                                    RUNARA_STBDS_SYMBOL(stbds_strreset) "]";
+#undef RUNARA_STBDS_SYMBOL
+
+static const char *_nob_source_dir_define(void);
+
+static const char *_nob_source_dir_define(void) {
+  const char *path = nob_get_current_dir_temp();
+  if (!path)
+    return NULL;
+
+  const char prefix[] = "-DFAITH_UI_SOURCE_DIR=\"";
+  size_t     length = sizeof(prefix) - 1;
+  char      *define = nob_temp_alloc(length + 2 * strlen(path) + 2);
+  memcpy(define, prefix, length);
+
+  for (const char *p = path; *p; p++) {
+    if (*p == '\\' || *p == '"')
+      define[length++] = '\\';
+
+    define[length++] = *p;
+  }
+
+  define[length++] = '"';
+  define[length] = '\0';
+  return define;
+}
+
 typedef struct {
   const char *name;
   const char *signature;
@@ -180,7 +220,7 @@ static bool ensure_runara_async(Procs *procs, const char *runara_build,
     nob_log(INFO, "Configuring Runara");
 
     nob_cmd_append(&cmd, "meson", "setup", runara_build, RUNARA_FOLDER,
-                   "-Dmodules=text", "-Dbackends=all");
+                   "-Dmodules=text", "-Dbackends=all", runara_c_args);
 
     if (release)
       nob_cmd_append(&cmd, "-Dbuildtype=release");
@@ -209,7 +249,8 @@ cleanup:
 }
 
 static bool _nob_compile_source_async(Procs *procs, const char *source,
-                                      const char *object, bool release) {
+                                      const char *object,
+                                      const char *source_dir, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -224,7 +265,8 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 
   nob_cmd_append(&cmd, "-Isrc/", "-I" FAITH_PROTO_INCLUDE,
                  "-I" FAITH_CLIENT_INCLUDE, "-I" RUNARA_INCLUDE,
-                 "-I../third_party/", "-c", source, "-o", object);
+                 "-I" VENDOR_FOLDER, "-I../third_party/", source_dir, "-c",
+                 source, "-o", object);
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -234,7 +276,7 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 }
 
 static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
-                                    size_t object_count,
+                                    size_t      object_count,
                                     const char *runara_library, bool release) {
   Cmd cmd = {0};
 
@@ -260,7 +302,8 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
       "-lglfw",
 
       /* Runara dependencies */
-      "-lGL", "-lvulkan", "-lshaderc_shared", "-lstdc++", "-lm", "-lpthread");
+      "-lGL", "-lvulkan", "-lshaderc_shared", "-lharfbuzz", "-lfreetype",
+      "-licui18n", "-licuuc", "-lstdc++", "-lm", "-lpthread");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -273,9 +316,9 @@ static bool build(bool release) {
   Procs procs = {0};
   bool  result = false;
 
-  char objects[ARRAY_LEN(source_names)][PATH_MAX];
+  char        objects[ARRAY_LEN(source_names)][PATH_MAX];
   const char *runara_build =
-      release ? BUILD_FOLDER "runara-release" : BUILD_FOLDER "runara";
+      release ? BUILD_FOLDER "runara-text-release" : BUILD_FOLDER "runara-text";
   const char *runara_library = nob_temp_sprintf("%s/librunara.a", runara_build);
 
   if (!required_files_exist())
@@ -290,6 +333,10 @@ static bool build(bool release) {
   if (!ensure_runara_async(&procs, runara_build, runara_library, release))
     goto cleanup;
 
+  const char *source_dir = _nob_source_dir_define();
+  if (!source_dir)
+    goto cleanup;
+
   for (size_t i = 0; i < ARRAY_LEN(source_names); i++) {
     char source[PATH_MAX];
 
@@ -300,7 +347,8 @@ static bool build(bool release) {
 
     snprintf(objects[i], sizeof(objects[i]), OBJECT_FOLDER "%s.o", name);
 
-    if (!_nob_compile_source_async(&procs, source, objects[i], release))
+    if (!_nob_compile_source_async(&procs, source, objects[i], source_dir,
+                                   release))
       goto cleanup;
   }
 

@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
   shift(argv, argc);
 
   const char *command = argc > 0 ? shift(argv, argc) : "build";
-  const bool release = strcmp(command, "release") == 0;
+  const bool  release = strcmp(command, "release") == 0;
 
   if (!strcmp(command, "build") || release)
     return _nob_build(release) ? 0 : 1;

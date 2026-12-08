@@ -205,8 +205,8 @@ bool build(bool release) {
     goto cleanup;
 
   for (size_t i = 0; i < NOB_ARRAY_LEN(faithd_sources); i++) {
-    if (!_nob_compile_source_async(&procs, faithd_sources[i],
-                                   faithd_objects[i], release))
+    if (!_nob_compile_source_async(&procs, faithd_sources[i], faithd_objects[i],
+                                   release))
       goto cleanup;
   }
 

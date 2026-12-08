@@ -1,9 +1,18 @@
 #define _SUBSYS_NAME "APP"
 #include "app.h"
 #include "core/log.h"
-#include "ui/window.h"
 #include "faith-proto/core/core.h"
 #include "runara/runara.h"
+#include "ui/window.h"
+
+#define LEIF_IMPLEMENTATION
+#include "leif.h"
+
+#ifndef FAITH_UI_SOURCE_DIR
+#define FAITH_UI_SOURCE_DIR "."
+#endif
+#define FAITH_UI_FONT_PATH                                                     \
+  FAITH_UI_SOURCE_DIR "/vendor/runara/examples/IosevkaNerdFont-Regular.ttf"
 
 struct application_state_t {
   char *profiles_root_dir;
@@ -15,7 +24,7 @@ struct application_state_t {
   bool             running;
   bool             needs_redraw;
 
-  struct rn_state_t *rn;
+  struct lf_state_t *leif;
 };
 
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
@@ -69,19 +78,30 @@ static faith_status_code_t _app_init_window(struct application_state_t *app) {
 static faith_status_code_t _app_init_render(struct application_state_t *app) {
   assert(app);
 
-  struct rn_init_options_t options = {
+  struct rn_init_options_t runara_options = {
       .render_backend = RN_RENDER_BACKEND_OPENGL,
       .gl_load_proc = window_gl_load_proc,
       .log = log_runara_options(),
   };
+  struct lf_init_options_t leif_options = {
+      .log_verbose = runara_options.log.verbose,
+      .log_quiet = runara_options.log.quiet,
+      .runara_options = &runara_options,
+  };
 
-  app->rn = rn_state_init(&options);
-
-  if (!app->rn) {
-    FH_ERROR("failed to initialize Runara");
+  app->leif = lf_state_init(&leif_options);
+  if (!app->leif) {
+    FH_ERROR("failed to initialize Leif");
     return FAITH_ERR_INVALID;
   }
 
+  void *font = lf_font_load(app->leif, FAITH_UI_FONT_PATH, 24, 0);
+  if (!font) {
+    FH_ERROR("failed to load the UI font at '%s'", FAITH_UI_FONT_PATH);
+    return FAITH_ERR_INVALID;
+  }
+
+  lf_use_font(app->leif, font);
   return FAITH_OK;
 }
 
@@ -146,8 +166,7 @@ void application_fini(struct application_state_t **app) {
 
   struct application_state_t *app_val = *app;
 
-  if (app_val->rn)
-    rn_state_fini(app_val->rn);
+  lf_state_fini(app_val->leif);
 
   window_fini(&app_val->win);
   window_fini_windowing();
@@ -163,27 +182,19 @@ void application_fini(struct application_state_t **app) {
 faith_status_code_t application_render_frame(struct application_state_t *app) {
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
+  if (w <= 0 || h <= 0)
+    return FAITH_OK;
 
-  struct rn_box_u32_t box = {
-      .x = 0, .y = 0, .width = (uint32_t)w, .height = (uint32_t)h};
+  lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
 
-  rn_canvas_set_bounds(app->rn, &box);
-
-  rn_begin(app->rn);
-
-  if (rn_clear_color(app->rn, (rn_color_t){0.2, 0.2, 0.2, 1.0}) != RN_OK) {
+  if (rn_clear_color(lf_runara_state(app->leif),
+                     (rn_color_t){0.95f, 0.95f, 0.95f, 1.0f}) != RN_OK) {
     return FAITH_ERR_INVALID;
   }
 
-  if (rn_draw_rect(app->rn, (struct rn_rect_t){50, 50, 100, 100},
-                   (rn_color_t){1, 0, 0, 1}) != RN_OK) {
-    return FAITH_ERR_INVALID;
-  }
-
-  if (rn_end(app->rn) != RN_OK) {
-    return FAITH_ERR_INVALID;
-  }
-
+  lf_begin(app->leif);
+  lf_text(app->leif, "when faith is abandoned, software decays");
+  lf_end(app->leif);
   window_swap_buffers(app->win);
 
   return FAITH_OK;
