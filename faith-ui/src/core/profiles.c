@@ -2,16 +2,14 @@
 #include <ctype.h>
 #define _SUBSYS_NAME "PROFILES"
 
+#include "file_util.h"
 #include "log.h"
 #include "profiles.h"
-#include "file_util.h"
 #include <stdio.h>
 #include <string.h>
 
-int _compare_alphabetic(const void *a, const void *b)
-{
-    return strcmp(*(const char *const *)a,
-                  *(const char *const *)b);
+int _compare_alphabetic(const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
 char *profiles_get_or_create_root_dir_path(void) {

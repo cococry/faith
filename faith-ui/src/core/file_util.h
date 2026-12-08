@@ -15,4 +15,3 @@ faith_status_code_t file_util_dir_list_dirs(const char *path, char ***o_dirs,
 bool file_util_dir_is_owned_by_user(const char *path);
 
 char *file_util_app_data_dir_get_path(void);
-

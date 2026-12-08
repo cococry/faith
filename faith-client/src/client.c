@@ -1232,7 +1232,7 @@ _client_dispatch_event(faith_client_t               *client,
     }
 
     _FH_CHECK_RETURN(faith_mls_sessions_group_event(client->mls_sessions,
-                                                     client, &packet, false));
+                                                    client, &packet, false));
 
     if (client->store_event) {
       _FH_CHECK_RETURN(client->store_event(
@@ -3113,7 +3113,7 @@ faith_client_deliver_group(faith_client_t             *client,
     memcpy(conversation.bytes, packet->conversation_id,
            sizeof(conversation.bytes));
     _FH_CHECK_RETURN(faith_mls_sessions_enable(client->mls_sessions,
-                                                &conversation, NULL, false));
+                                               &conversation, NULL, false));
   }
 
   if (packet->kind == FAITH_GROUP_MESSAGE) {

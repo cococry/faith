@@ -19,7 +19,7 @@ void faith_mls_keypackages_destroy(faith_mls_pending_keypackage_t *packages);
 
 faith_status_code_t
 faith_mls_offer_invite_keypackage(faith_client_t                *client,
-                                   const faith_conversation_id_t *conversation);
+                                  const faith_conversation_id_t *conversation);
 
 faith_status_code_t _faith_client_mls_keypackage_export(
     faith_client_t *client, const uint8_t ref[FAITH_MLS_KEYPACKAGE_REF_SIZE],

@@ -10,9 +10,9 @@ struct global_state_t {
   char *profiles_root_dir;
 
   struct profile_t *profiles;
-  size_t n_profiles;
+  size_t            n_profiles;
 
-  struct window_t* win;
+  struct window_t *win;
 };
 
 faith_status_code_t global_init_profiles(struct global_state_t *gs) {
@@ -39,7 +39,7 @@ faith_status_code_t global_init_profiles(struct global_state_t *gs) {
   return FAITH_OK;
 }
 
-faith_status_code_t global_init_window(struct global_state_t* gs) {
+faith_status_code_t global_init_window(struct global_state_t *gs) {
   assert(gs);
 
   faith_status_code_t rc = window_init_windowing();
@@ -57,7 +57,7 @@ faith_status_code_t global_init_window(struct global_state_t* gs) {
   return FAITH_OK;
 }
 
-void global_fini(struct global_state_t** gs) {
+void global_fini(struct global_state_t **gs) {
   assert(gs && *gs);
 
   struct global_state_t *gs_val = *gs;
@@ -73,7 +73,7 @@ void global_fini(struct global_state_t** gs) {
 
 int main(void) {
   struct global_state_t *gs = calloc(1, sizeof(*gs));
-  if(!gs) {
+  if (!gs) {
     FH_ERROR("failed to allocate global state");
     return EXIT_FAILURE;
   }
@@ -81,15 +81,12 @@ int main(void) {
   global_init_profiles(gs);
   global_init_window(gs);
 
-  struct rn_init_options_t options = {
-      .render_backend = RN_RENDER_BACKEND_OPENGL,
-      .gl_load_proc = window_gl_load_proc,
-      .log = {
-        .verbose = true
-      }
-  };
+  struct rn_init_options_t options = {.render_backend =
+                                          RN_RENDER_BACKEND_OPENGL,
+                                      .gl_load_proc = window_gl_load_proc,
+                                      .log = {.verbose = true}};
 
-  struct rn_state_t* state = rn_state_init(&options);
+  struct rn_state_t *state = rn_state_init(&options);
 
   if (!state) {
     global_fini(&gs);

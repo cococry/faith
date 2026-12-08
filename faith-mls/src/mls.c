@@ -227,8 +227,9 @@ faith_mls_keypackage_offer(faith_client_t                *client,
   return faith_mls_send(client, FAITH_COMMAND_MLS_KEYPACKAGE, &wrapper);
 }
 
-faith_status_code_t faith_mls_offer_invite_keypackage(
-    faith_client_t *client, const faith_conversation_id_t *conversation) {
+faith_status_code_t
+faith_mls_offer_invite_keypackage(faith_client_t                *client,
+                                  const faith_conversation_id_t *conversation) {
   time_t now = time(NULL);
 
   if (now < 0)

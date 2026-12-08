@@ -23,9 +23,8 @@ void window_wake_event_loop(void);
 
 void window_wait_events(void);
 
-void window_swap_buffers(struct window_t* win);
+void window_swap_buffers(struct window_t *win);
 
 void window_fini(struct window_t **win);
 
 void *window_gl_load_proc(const char *name);
-

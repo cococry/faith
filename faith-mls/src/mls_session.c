@@ -1302,9 +1302,8 @@ faith_status_code_t faith_mls_sessions_storage(
   return rc;
 }
 
-faith_status_code_t
-faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
-                              faith_client_t       *client) {
+faith_status_code_t faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
+                                                 faith_client_t       *client) {
   if (!sessions || !client)
     return FAITH_ERR_INVALID;
 
@@ -1337,7 +1336,7 @@ faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
 
 faith_status_code_t
 faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
-                                   const faith_mls_join_key_t *key) {
+                                  const faith_mls_join_key_t *key) {
   if (!sessions || !key)
     return FAITH_ERR_INVALID;
 
@@ -1475,7 +1474,7 @@ faith_status_code_t faith_mls_sessions_enable(
 }
 
 bool faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
-                                 const faith_conversation_id_t *conversation) {
+                                const faith_conversation_id_t *conversation) {
   pthread_mutex_lock(&sessions->lock);
   const faith_mls_session_t *session =
       _mls_session_find(sessions, conversation, false);
@@ -1487,7 +1486,7 @@ bool faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
 
 faith_status_code_t
 faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
-                                 const char           *username) {
+                                const char           *username) {
   size_t size = username ? strnlen(username, FAITH_USERNAME_MAX + 1) : 0;
   if (!sessions || !faith_username_valid(username, size))
     return FAITH_ERR_INVALID;

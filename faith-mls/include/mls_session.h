@@ -14,13 +14,12 @@ faith_status_code_t faith_mls_sessions_storage(
     faith_mls_sessions_t *sessions, const char *path,
     const uint8_t identity_private[FAITH_ED25519_PRIVATE_KEY_SIZE]);
 
-faith_status_code_t
-faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
-                              faith_client_t       *client);
+faith_status_code_t faith_mls_sessions_reconnect(faith_mls_sessions_t *sessions,
+                                                 faith_client_t       *client);
 
 faith_status_code_t
 faith_mls_sessions_keypackage_add(faith_mls_sessions_t       *sessions,
-                                   const faith_mls_join_key_t *key);
+                                  const faith_mls_join_key_t *key);
 
 faith_status_code_t faith_mls_sessions_keypackage_get(
     faith_mls_sessions_t *sessions,
@@ -36,11 +35,11 @@ faith_status_code_t faith_mls_sessions_enable(
     const faith_auth_id_t *inviter, bool disclose_username);
 
 bool faith_mls_sessions_enabled(faith_mls_sessions_t          *sessions,
-                                 const faith_conversation_id_t *conversation);
+                                const faith_conversation_id_t *conversation);
 
 faith_status_code_t
 faith_mls_sessions_set_username(faith_mls_sessions_t *sessions,
-                                 const char           *username);
+                                const char           *username);
 
 faith_status_code_t faith_mls_sessions_epoch_ready(
     faith_mls_sessions_t *sessions, faith_client_t *client,

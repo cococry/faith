@@ -36,7 +36,7 @@ struct window_t *window_create(uint32_t width, uint32_t height,
     glfwTerminate();
     return NULL;
   }
-  
+
   glfwMakeContextCurrent(win->glfw);
 
   return win;
