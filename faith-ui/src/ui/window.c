@@ -1,3 +1,4 @@
+#include "core/app.h"
 #define _SUBSYS_NAME "WINDOW"
 
 #include "window.h"
@@ -13,6 +14,11 @@ static void _window_close_callback(GLFWwindow *window);
 static void _window_refresh_callback(GLFWwindow *window);
 static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
                                                 int height);
+static void _window_mouse_button_callback(GLFWwindow *window, int button,
+                                          int action, int mods);
+
+static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
+                                        double ypos);
 
 static void _window_close_callback(GLFWwindow *window) {
   struct application_state_t *state = glfwGetWindowUserPointer(window);
@@ -36,6 +42,28 @@ static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
   _window_refresh_callback(window);
 }
 
+static void _window_mouse_button_callback(GLFWwindow *window, int button,
+                                          int action, int mods) {
+  (void)mods;
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+
+  struct window_t *win = application_get_window(state);
+
+  win->mouse_button_states[button] = action;
+
+  application_request_redraw(state);
+}
+
+static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
+                                        double ypos) {
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+
+  struct window_t *win = application_get_window(state);
+
+  win->cursor_x = xpos;
+  win->cursor_y = ypos;
+}
+
 faith_status_code_t window_init_windowing(void) {
   if (glfwInit() != GLFW_TRUE)
     return FAITH_ERR_INVALID;
@@ -50,6 +78,7 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
   assert(width != 0 && height != 0 && app);
 
   struct window_t *win = calloc(1, sizeof(*win));
+  memset(win->mouse_button_states, UINT8_MAX, GLFW_MOUSE_BUTTON_LAST);
   if (!win) {
     FH_ERROR("cannot allocate window");
     return NULL;
@@ -73,6 +102,10 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
 
   glfwSetFramebufferSizeCallback(win->glfw,
                                  _window_framebuffer_resize_callback);
+  
+  glfwSetMouseButtonCallback(win->glfw,
+                                 _window_mouse_button_callback);
+  glfwSetCursorPosCallback(win->glfw, _window_cursor_pos_callback);
 
   return win;
 }
@@ -83,7 +116,10 @@ void window_set_event_interval(double interval) {
 
 void window_wake_event_loop(void) { glfwPostEmptyEvent(); }
 
-void window_wait_events(void) { glfwWaitEvents(); }
+void window_wait_events(struct window_t* win) {
+  memset(win->mouse_button_states, UINT8_MAX, GLFW_MOUSE_BUTTON_LAST);
+  glfwWaitEvents();
+}
 
 void window_swap_buffers(struct window_t *win) { glfwSwapBuffers(win->glfw); }
 
@@ -122,4 +158,33 @@ void window_get_framebuffer_size_cb(void *user, uint32_t *width,
   glfwGetFramebufferSize((GLFWwindow *)user, &w, &h);
   *width = w > 0 ? (uint32_t)w : 0;
   *height = h > 0 ? (uint32_t)h : 0;
+}
+
+void window_get_cursor_pos(void *user_data, float *o_x, float *o_y) {
+  assert(user_data && o_x && o_y);
+  struct window_t *window = user_data;
+
+  *o_x = window->cursor_x;
+  *o_y = window->cursor_y;
+}
+
+bool window_is_button_down(void *user_data, uint8_t button) {
+  assert(user_data);
+  struct window_t *window = user_data;
+
+  return window->mouse_button_states[button] == GLFW_PRESS;
+}
+
+bool window_button_went_down(void *user_data, uint8_t button) {
+  assert(user_data);
+  struct window_t *window = user_data;
+
+  return window->mouse_button_states[button] == GLFW_PRESS;
+}
+
+bool window_button_released(void *user_data, uint8_t button) {
+  assert(user_data);
+  struct window_t *window = user_data;
+
+  return window->mouse_button_states[button] == GLFW_RELEASE;
 }

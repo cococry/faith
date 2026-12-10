@@ -24,3 +24,5 @@ void application_request_close(struct application_state_t *app);
 void application_request_redraw(struct application_state_t *app);
 
 faith_status_code_t application_render_frame(struct application_state_t *app);
+
+struct window_t* application_get_window(struct application_state_t *app);

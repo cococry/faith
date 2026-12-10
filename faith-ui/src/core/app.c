@@ -15,6 +15,12 @@
 #define FAITH_UI_FONT_PATH                                                     \
   FAITH_UI_SOURCE_DIR "/vendor/runara/examples/IosevkaNerdFont-Regular.ttf"
 
+static struct lf_input_implementation_t input_impl = {
+    .button_released = window_button_released,
+    .button_went_down = window_button_went_down,
+    .get_cursor_pos = window_get_cursor_pos,
+    .is_button_down = window_is_button_down};
+
 struct application_state_t {
   char *profiles_root_dir;
 
@@ -27,13 +33,26 @@ struct application_state_t {
 
   struct lf_state_t *leif;
 
-  struct rn_vk_managed_surface_t* vk_surface;
+  struct rn_vk_managed_surface_t *vk_surface;
 };
 
+static faith_status_code_t _app_init_leif(struct application_state_t *app, struct rn_init_options_t* rn_opts);
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
-static bool _app_init_vulkan(struct application_state_t *app);
+static bool                _app_init_vulkan(struct application_state_t *app);
 static faith_status_code_t _app_init_render(struct application_state_t *app);
 
+static faith_status_code_t _app_init_leif(struct application_state_t *app,
+                                          struct rn_init_options_t   *rn_opts) {
+  assert(app && rn_opts);
+  struct lf_init_options_t leif_options = {.log_verbose = rn_opts->log.verbose,
+                                           .log_quiet = rn_opts->log.quiet,
+                                           .runara_options = rn_opts,
+                                           .input_impl = &input_impl,
+                                           .input_user_data = app->win};
+
+  app->leif = lf_state_init(&leif_options);
+  return app->leif != NULL ? FAITH_OK : FAITH_ERR_INVALID;
+}
 static faith_status_code_t _app_init_profiles(struct application_state_t *app) {
   assert(app);
 
@@ -86,14 +105,7 @@ static bool _app_init_vulkan(struct application_state_t *app) {
       .log = log_runara_options(),
   };
 
-  struct lf_init_options_t leif_options = {
-      .log_verbose = runara_options.log.verbose,
-      .log_quiet = runara_options.log.quiet,
-      .runara_options = &runara_options,
-  };
-
-  app->leif = lf_state_init(&leif_options);
-  if (!app->leif)
+  if (_app_init_leif(app, &runara_options) != FAITH_OK)
     return false;
 
   struct rn_state_t *rn = lf_runara_state(app->leif);
@@ -115,7 +127,8 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
     app->leif = NULL;
     window_fini(&app->win);
 
-    app->win = window_create(1280, 720, GLFW_OPENGL_API, "faith messanger", app);
+    app->win =
+        window_create(1280, 720, GLFW_OPENGL_API, "faith messanger", app);
     if (!app->win)
       return FAITH_ERR_INVALID;
 
@@ -124,14 +137,8 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
         .gl_load_proc = window_gl_load_proc,
         .log = log_runara_options(),
     };
-    struct lf_init_options_t leif_options = {
-        .log_verbose = runara_options.log.verbose,
-        .log_quiet = runara_options.log.quiet,
-        .runara_options = &runara_options,
-    };
 
-    app->leif = lf_state_init(&leif_options);
-    if (!app->leif)
+    if (_app_init_leif(app, &runara_options) != FAITH_OK)
       return FAITH_ERR_INVALID;
 
     FH_INFO("OpenGL fallback renderer successfully initialized.");
@@ -181,7 +188,7 @@ faith_status_code_t application_run(struct application_state_t *app) {
 
   while (app->running) {
     if (!app->needs_redraw) {
-      window_wait_events();
+      window_wait_events(app->win);
       continue;
     }
 
@@ -225,23 +232,35 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
     return FAITH_OK;
 
   lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
+
+  LF_STYLE(app->leif, direction, LF_LAYOUT_VERTICAL);
   lf_begin(app->leif);
 
-  if (rn_clear_color(lf_runara_state(app->leif),
-                     (rn_color_t){0.95f, 0.95f, 0.95f, 1.0f}) != RN_OK) {
-    lf_end(app->leif);
-    return FAITH_ERR_INVALID;
-  }
+  rn_clear_color(app->leif->runara,
+                 (struct rn_color_t){0.1f, 0.1f, 0.1f, 1.0f});
 
-  LF_STYLE(app->leif, color, LF_WHITE);
-  lf_div(app->leif);
-  LF_STYLE(app->leif, text_color, UINT32_C(0x2040a0ff));
-  lf_text(app->leif, "Hello");
-  lf_div_end(app->leif);
+  static bool show_message = false;
+  for (uint32_t i = 0; i < 2; i++) {
+    LF_STYLE(app->leif, padding, 100);
+    LF_STYLE(app->leif, margin, 20);
+    if (lf_button(app->leif, "Click me!")) {
+      printf("clicked.\n");
+      show_message = !show_message;
+    }
+  }
+    if (show_message) {
+      LF_STYLE(app->leif, text_color, LF_WHITE);
+      lf_text(app->leif, "You clicked me :3");
+    }
+
   lf_end(app->leif);
 
   if (!app->vk_surface)
     window_swap_buffers(app->win);
 
   return FAITH_OK;
+}
+
+struct window_t* application_get_window(struct application_state_t *app) {
+  return app->win;
 }
