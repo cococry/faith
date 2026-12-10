@@ -31,7 +31,7 @@ struct application_state_t {
 };
 
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
-static faith_status_code_t _app_init_window(struct application_state_t *app);
+static bool _app_init_vulkan(struct application_state_t *app);
 static faith_status_code_t _app_init_render(struct application_state_t *app);
 
 static faith_status_code_t _app_init_profiles(struct application_state_t *app) {
@@ -60,26 +60,13 @@ static faith_status_code_t _app_init_profiles(struct application_state_t *app) {
   return FAITH_OK;
 }
 
-static faith_status_code_t _app_init_window(struct application_state_t *app) {
-  assert(app);
+static bool _app_init_vulkan(struct application_state_t *app) {
+  if (!glfwVulkanSupported())
+    return false;
 
-  faith_status_code_t rc = window_init_windowing();
-  if (rc != FAITH_OK) {
-    FH_ERROR("failed to initialize the windowing backend");
-    return rc;
-  }
-
-  app->win = window_create(1280, 720, "faith messanger", app);
-  if (!app->win) {
-    FH_ERROR("failed to create the application window window for faith");
-    return FAITH_ERR_INVALID;
-  }
-
-  return FAITH_OK;
-}
-
-static faith_status_code_t _app_init_render(struct application_state_t *app) {
-  assert(app);
+  app->win = window_create(1280, 720, GLFW_NO_API, "faith messanger", app);
+  if (!app->win)
+    return false;
 
   const struct rn_vk_init_options_t vk = {
       .mode = RN_VK_TARGET_MANAGED,
@@ -106,31 +93,48 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
   };
 
   app->leif = lf_state_init(&leif_options);
-  if (!app->leif) {
-    FH_ERROR(
-        "failed to initialize Leif with Vulkan renderer. Trying OpenGL...");
+  if (!app->leif)
+    return false;
 
-    struct rn_init_options_t runara_options_gl = {
+  struct rn_state_t *rn = lf_runara_state(app->leif);
+  return rn_vk_surface_create(rn, &surface_impl, &app->vk_surface) == RN_OK;
+}
+
+static faith_status_code_t _app_init_render(struct application_state_t *app) {
+  assert(app);
+
+  faith_status_code_t rc = window_init_windowing();
+  if (rc != FAITH_OK) {
+    FH_ERROR("failed to initialize the windowing backend");
+    return rc;
+  }
+
+  if (!_app_init_vulkan(app)) {
+    FH_WARN("failed to initialize Vulkan rendering. Trying OpenGL...");
+    lf_state_fini(app->leif);
+    app->leif = NULL;
+    window_fini(&app->win);
+
+    app->win = window_create(1280, 720, GLFW_OPENGL_API, "faith messanger", app);
+    if (!app->win)
+      return FAITH_ERR_INVALID;
+
+    struct rn_init_options_t runara_options = {
         .render_backend = RN_RENDER_BACKEND_OPENGL,
         .gl_load_proc = window_gl_load_proc,
         .log = log_runara_options(),
     };
-    leif_options.runara_options = &runara_options_gl;
+    struct lf_init_options_t leif_options = {
+        .log_verbose = runara_options.log.verbose,
+        .log_quiet = runara_options.log.quiet,
+        .runara_options = &runara_options,
+    };
+
     app->leif = lf_state_init(&leif_options);
+    if (!app->leif)
+      return FAITH_ERR_INVALID;
 
     FH_INFO("OpenGL fallback renderer successfully initialized.");
-
-    if (!app->leif) {
-      return FAITH_ERR_INVALID;
-    }
-  } else {
-    struct rn_state_t* rn = lf_runara_state(app->leif);
-    if (rn_vk_surface_create(rn, &surface_impl,
-                             &app->vk_surface) != RN_OK) {
-      return FAITH_ERR_INVALID;
-    }
-
-    rn_vk_surface_set_current(rn, app->vk_surface);
   }
 
   void *font = lf_font_load(app->leif, FAITH_UI_FONT_PATH, 24, 0);
@@ -162,9 +166,6 @@ application_init(struct application_state_t        **o_app,
   app->running = true;
 
   faith_status_code_t rc = _app_init_profiles(app);
-  if (rc == FAITH_OK)
-    rc = _app_init_window(app);
-
   if (rc == FAITH_OK)
     rc = _app_init_render(app);
 
@@ -224,16 +225,23 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
     return FAITH_OK;
 
   lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
+  lf_begin(app->leif);
 
   if (rn_clear_color(lf_runara_state(app->leif),
                      (rn_color_t){0.95f, 0.95f, 0.95f, 1.0f}) != RN_OK) {
+    lf_end(app->leif);
     return FAITH_ERR_INVALID;
   }
 
-  lf_begin(app->leif);
-  lf_text(app->leif, "when faith is abandoned, software decays");
+  LF_STYLE(app->leif, color, LF_WHITE);
+  lf_div(app->leif);
+  LF_STYLE(app->leif, text_color, UINT32_C(0x2040a0ff));
+  lf_text(app->leif, "Hello");
+  lf_div_end(app->leif);
   lf_end(app->leif);
-  window_swap_buffers(app->win);
+
+  if (!app->vk_surface)
+    window_swap_buffers(app->win);
 
   return FAITH_OK;
 }

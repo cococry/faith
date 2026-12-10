@@ -31,7 +31,7 @@ static const char *source_names[] = {"main",           "core/profiles",
 #define FAITH_PROTO_LIBRARY "../faith-proto/build/libfaith_proto.a"
 
 #define RUNARA_REPO    "https://github.com/cococry/runara.git"
-#define RUNARA_VERSION "4.9.0"
+#define RUNARA_VERSION "4.9.2"
 
 #define VENDOR_FOLDER  "vendor"
 #define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
