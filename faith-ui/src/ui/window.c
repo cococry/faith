@@ -61,7 +61,7 @@ static void _window_mouse_button_callback(GLFWwindow *window, int button,
     win->mouse_button_events[button] |= WINDOW_MOUSE_RELEASED;
   }
 
-  application_request_redraw(state);
+  application_request_ui_update(state);
 }
 
 static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
@@ -131,7 +131,10 @@ void window_clear_mouse_button_events(struct window_t *win) {
   memset(win->mouse_button_events, 0, sizeof(win->mouse_button_events));
 }
 
-void window_swap_buffers(struct window_t *win) { glfwSwapBuffers(win->glfw); }
+void window_swap_buffers(void *user_data) {
+  struct window_t *win = user_data;
+  glfwSwapBuffers(win->glfw);
+}
 
 void window_fini(struct window_t **win) {
   if (!win || !(*win))

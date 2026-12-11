@@ -29,7 +29,7 @@ void window_wait_events(void);
 
 void window_clear_mouse_button_events(struct window_t *win);
 
-void window_swap_buffers(struct window_t *win);
+void window_swap_buffers(void *user_data);
 
 void window_fini(struct window_t **win);
 
