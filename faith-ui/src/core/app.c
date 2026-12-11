@@ -18,8 +18,7 @@
 static struct lf_input_implementation_t input_impl = {
     .button_released = window_button_released,
     .button_went_down = window_button_went_down,
-    .get_cursor_pos = window_get_cursor_pos,
-    .is_button_down = window_is_button_down};
+    .get_cursor_pos = window_get_cursor_pos};
 
 struct application_state_t {
   char *profiles_root_dir;
@@ -188,7 +187,7 @@ faith_status_code_t application_run(struct application_state_t *app) {
 
   while (app->running) {
     if (!app->needs_redraw) {
-      window_wait_events(app->win);
+      window_wait_events();
       continue;
     }
 
@@ -228,8 +227,10 @@ void application_fini(struct application_state_t **app) {
 faith_status_code_t application_render_frame(struct application_state_t *app) {
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
-  if (w <= 0 || h <= 0)
+  if (w <= 0 || h <= 0) {
+    window_clear_mouse_button_events(app->win);
     return FAITH_OK;
+  }
 
   lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
 
@@ -254,6 +255,7 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
     }
 
   lf_end(app->leif);
+  window_clear_mouse_button_events(app->win);
 
   if (!app->vk_surface)
     window_swap_buffers(app->win);

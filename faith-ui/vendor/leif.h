@@ -88,7 +88,7 @@ enum lf_sizing_t {
 
 struct lf_input_implementation_t {
   void (*get_cursor_pos)(void *user_data, float *o_x, float *o_y);
-  bool (*is_button_down)(void *user_data, uint8_t button);
+  /* the mouse button edges for the current frame */
   bool (*button_went_down)(void *user_data, uint8_t button);
   bool (*button_released)(void *user_data, uint8_t button);
 };
@@ -286,8 +286,7 @@ void lf_end(struct lf_state_t *state);
 #endif
 
 /* the implementation is emitted in one source file with LEIF_IMPLEMENTATION. */
-/*#if defined(LEIF_IMPLEMENTATION) && !defined(LEIF_IMPLEMENTATION_INCLUDED)*/
-#if true
+#if defined(LEIF_IMPLEMENTATION) && !defined(LEIF_IMPLEMENTATION_INCLUDED)
 #define LEIF_IMPLEMENTATION_INCLUDED
 
 #if (defined(LEIF_RUNARA) && LEIF_RUNARA) != LEIF_RUNARA_ENABLED

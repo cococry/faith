@@ -5,10 +5,16 @@
 #include <GLFW/glfw3.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "core/log.h"
 
 #include "faith-proto/core/core.h"
+
+enum {
+  WINDOW_MOUSE_PRESSED = 1 << 0,
+  WINDOW_MOUSE_RELEASED = 1 << 1,
+};
 
 static void _window_close_callback(GLFWwindow *window);
 static void _window_refresh_callback(GLFWwindow *window);
@@ -49,7 +55,11 @@ static void _window_mouse_button_callback(GLFWwindow *window, int button,
 
   struct window_t *win = application_get_window(state);
 
-  win->mouse_button_states[button] = action;
+  if (action == GLFW_PRESS) {
+    win->mouse_button_events[button] |= WINDOW_MOUSE_PRESSED;
+  } else if (action == GLFW_RELEASE) {
+    win->mouse_button_events[button] |= WINDOW_MOUSE_RELEASED;
+  }
 
   application_request_redraw(state);
 }
@@ -78,7 +88,6 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
   assert(width != 0 && height != 0 && app);
 
   struct window_t *win = calloc(1, sizeof(*win));
-  memset(win->mouse_button_states, UINT8_MAX, GLFW_MOUSE_BUTTON_LAST);
   if (!win) {
     FH_ERROR("cannot allocate window");
     return NULL;
@@ -116,9 +125,10 @@ void window_set_event_interval(double interval) {
 
 void window_wake_event_loop(void) { glfwPostEmptyEvent(); }
 
-void window_wait_events(struct window_t* win) {
-  memset(win->mouse_button_states, UINT8_MAX, GLFW_MOUSE_BUTTON_LAST);
-  glfwWaitEvents();
+void window_wait_events(void) { glfwWaitEvents(); }
+
+void window_clear_mouse_button_events(struct window_t *win) {
+  memset(win->mouse_button_events, 0, sizeof(win->mouse_button_events));
 }
 
 void window_swap_buffers(struct window_t *win) { glfwSwapBuffers(win->glfw); }
@@ -168,23 +178,18 @@ void window_get_cursor_pos(void *user_data, float *o_x, float *o_y) {
   *o_y = window->cursor_y;
 }
 
-bool window_is_button_down(void *user_data, uint8_t button) {
-  assert(user_data);
-  struct window_t *window = user_data;
-
-  return window->mouse_button_states[button] == GLFW_PRESS;
-}
-
 bool window_button_went_down(void *user_data, uint8_t button) {
   assert(user_data);
   struct window_t *window = user_data;
 
-  return window->mouse_button_states[button] == GLFW_PRESS;
+  return button <= GLFW_MOUSE_BUTTON_LAST &&
+         (window->mouse_button_events[button] & WINDOW_MOUSE_PRESSED);
 }
 
 bool window_button_released(void *user_data, uint8_t button) {
   assert(user_data);
   struct window_t *window = user_data;
 
-  return window->mouse_button_states[button] == GLFW_RELEASE;
+  return button <= GLFW_MOUSE_BUTTON_LAST &&
+         (window->mouse_button_events[button] & WINDOW_MOUSE_RELEASED);
 }
