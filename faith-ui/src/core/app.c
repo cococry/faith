@@ -1,4 +1,9 @@
 #define _SUBSYS_NAME "APP"
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "app.h"
 #include "core/log.h"
 #include "faith-proto/core/core.h"
@@ -15,11 +20,6 @@
 #define FAITH_UI_FONT_PATH                                                     \
   FAITH_UI_SOURCE_DIR "/vendor/runara/examples/IosevkaNerdFont-Regular.ttf"
 
-static struct lf_input_implementation_t input_impl = {
-    .button_released = window_button_released,
-    .button_went_down = window_button_went_down,
-    .get_cursor_pos = window_get_cursor_pos};
-
 struct application_state_t {
   char *profiles_root_dir;
 
@@ -35,10 +35,16 @@ struct application_state_t {
   struct rn_vk_managed_surface_t *vk_surface;
 };
 
-static faith_status_code_t _app_init_leif(struct application_state_t *app, struct rn_init_options_t* rn_opts);
+static faith_status_code_t _app_init_leif(struct application_state_t *app,
+                                          struct rn_init_options_t   *rn_opts);
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
 static bool                _app_init_vulkan(struct application_state_t *app);
 static faith_status_code_t _app_init_render(struct application_state_t *app);
+static void                _app_button_clicked(void                      *user_data,
+                                               struct lf_element_event_t *event);
+static void                _app_button_hovered(void                      *user_data,
+                                               struct lf_element_event_t *event);
+static void _app_button_held(void *user_data, struct lf_element_event_t *event);
 
 static faith_status_code_t _app_init_leif(struct application_state_t *app,
                                           struct rn_init_options_t   *rn_opts) {
@@ -50,13 +56,14 @@ static faith_status_code_t _app_init_leif(struct application_state_t *app,
       .runara_options = rn_opts,
       .present = opengl ? window_swap_buffers : NULL,
       .present_user_data = app->win,
-      .input_impl = &input_impl,
-      .input_user_data = app->win,
   };
 
   app->leif = lf_state_init(&leif_options);
   if (!app->leif)
     return FAITH_ERR_INVALID;
+
+  if (app->win->cursor_inside)
+    lf_cursor_pos_event(app->leif, app->win->cursor_x, app->win->cursor_y);
 
   lf_set_clear_color(app->leif, UINT32_C(0x1a1a1aff));
   return FAITH_OK;
@@ -162,6 +169,26 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
   return FAITH_OK;
 }
 
+static void _app_button_clicked(void                      *user_data,
+                                struct lf_element_event_t *event) {
+  event->properties.style.color = LF_BLUE;
+  bool *show_message = user_data;
+  *show_message = !*show_message;
+  printf("clicked.\n");
+}
+
+static void _app_button_hovered(void                      *user_data,
+                                struct lf_element_event_t *event) {
+  (void)user_data;
+  event->properties.style.color = LF_GREEN;
+}
+
+static void _app_button_held(void                      *user_data,
+                             struct lf_element_event_t *event) {
+  (void)user_data;
+  event->properties.style.color = LF_RED;
+}
+
 faith_status_code_t
 application_init(struct application_state_t        **o_app,
                  const struct application_options_t *options) {
@@ -196,7 +223,13 @@ faith_status_code_t application_run(struct application_state_t *app) {
 
   while (app->running) {
     if (!app->needs_ui_update) {
-      window_wait_events();
+      if (lf_take_update_request(app->leif)) {
+        window_set_event_interval(0.1);
+        app->needs_ui_update = true;
+      } else {
+        window_wait_events();
+      }
+
       continue;
     }
 
@@ -213,6 +246,22 @@ void application_request_close(struct application_state_t *app) {
 
 void application_request_ui_update(struct application_state_t *app) {
   app->needs_ui_update = true;
+}
+
+void application_cursor_pos_event(struct application_state_t *app, float x,
+                                  float y) {
+  if (app->leif)
+    lf_cursor_pos_event(app->leif, x, y);
+
+  application_request_ui_update(app);
+}
+
+void application_mouse_button_event(struct application_state_t *app,
+                                    uint8_t button, bool pressed) {
+  if (app->leif)
+    lf_mouse_button_event(app->leif, button, pressed);
+
+  application_request_ui_update(app);
 }
 
 void application_request_redraw(struct application_state_t *app) {
@@ -244,7 +293,7 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
   if (w <= 0 || h <= 0) {
-    window_clear_mouse_button_events(app->win);
+    lf_cancel_mouse_input(app->leif);
     return FAITH_OK;
   }
 
@@ -253,26 +302,31 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
   LF_STYLE(app->leif, direction, LF_LAYOUT_VERTICAL);
   lf_begin(app->leif);
 
-  static bool show_message = false;
+  static bool                      show_message = false;
+  const struct lf_button_options_t button = {
+      .on_click = _app_button_clicked,
+      .on_hover = _app_button_hovered,
+      .on_hold = _app_button_held,
+      .user_data = &show_message,
+  };
   for (uint32_t i = 0; i < 2; i++) {
     LF_STYLE(app->leif, padding, 100);
     LF_STYLE(app->leif, margin, 20);
-    if (lf_button(app->leif, "Click me!")) {
-      printf("clicked.\n");
-      show_message = !show_message;
-    }
+    lf_button_ex(app->leif, "Click me!", &button);
   }
-    if (show_message) {
-      LF_STYLE(app->leif, text_color, LF_WHITE);
-      lf_text(app->leif, "You clicked me :3");
-    }
 
-  lf_end(app->leif);
-  window_clear_mouse_button_events(app->win);
+  if (show_message) {
+    LF_STYLE(app->leif, text_color, LF_WHITE);
+    lf_text(app->leif, "You clicked me :3");
+  }
+
+  if (lf_end(app->leif)) {
+    printf("frame was rendered.\n");
+  }
 
   return FAITH_OK;
 }
 
-struct window_t* application_get_window(struct application_state_t *app) {
+struct window_t *application_get_window(struct application_state_t *app) {
   return app->win;
 }
