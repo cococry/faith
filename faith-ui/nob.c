@@ -13,12 +13,13 @@
 
 #define BUILD_FOLDER  "./build/"
 #define OBJECT_FOLDER BUILD_FOLDER "obj/"
+#define SHADER_HEADER BUILD_FOLDER "generated/faith_ui_shaders.h"
 
-static const char *source_names[] = {"main",           "core/profiles",
-                                     "core/file_util", "core/log",
-                                     "core/app",       "ui/window"};
+static const char *source_names[] = {
+    "main",     "core/profiles", "core/file_util", "core/log",
+    "core/app", "ui/window",     "ui/renderer"};
 
-#define TEST_EXECUTABLE BUILD_FOLDER "faith-ui"
+#define FAITH_BINRAY BUILD_FOLDER "faith-ui"
 
 #define FAITH_CLIENT_INCLUDE "../faith-client/include"
 #define FAITH_CLIENT_HEADER  FAITH_CLIENT_INCLUDE "/faith-client/client.h"
@@ -31,7 +32,7 @@ static const char *source_names[] = {"main",           "core/profiles",
 #define FAITH_PROTO_LIBRARY "../faith-proto/build/libfaith_proto.a"
 
 #define RUNARA_REPO    "https://github.com/cococry/runara.git"
-#define RUNARA_VERSION "5.1.0"
+#define RUNARA_VERSION "5.2.0"
 
 #define VENDOR_FOLDER  "vendor"
 #define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
@@ -54,6 +55,7 @@ static const char runara_c_args[] = "-Dc_args=[" RUNARA_STBDS_SYMBOL(
 #undef RUNARA_STBDS_SYMBOL
 
 static const char *_nob_source_dir_define(void);
+static bool        _nob_build_shaders(void);
 
 static const char *_nob_source_dir_define(void) {
   const char *path = nob_get_current_dir_temp();
@@ -75,6 +77,27 @@ static const char *_nob_source_dir_define(void) {
   define[length++] = '"';
   define[length] = '\0';
   return define;
+}
+
+static bool _nob_build_shaders(void) {
+  const char *inputs[] = {
+      "tools/make_vk_shaders.py",           "src/ui/shaders/rounded-gl.frag",
+      "src/ui/shaders/rounded-vk.frag",     "src/ui/shaders/rounded.glsl",
+      "src/ui/shaders/sample_texture.glsl",
+  };
+  int rebuild = nob_needs_rebuild(SHADER_HEADER, inputs, ARRAY_LEN(inputs));
+  if (rebuild <= 0)
+    return rebuild == 0;
+
+  if (!nob_mkdir_if_not_exists(BUILD_FOLDER "generated"))
+    return false;
+
+  Cmd cmd = {0};
+  nob_cmd_append(&cmd, "python3", "tools/make_vk_shaders.py",
+                 "glslangValidator", SHADER_HEADER);
+  bool result = nob_cmd_run(&cmd);
+  nob_cmd_free(cmd);
+  return result;
 }
 
 typedef struct {
@@ -258,10 +281,10 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
   nob_cmd_append(&cmd, "-fPIC");
 #endif
 
-  nob_cmd_append(&cmd, "-Isrc/", "-I" FAITH_PROTO_INCLUDE,
-                 "-I" FAITH_CLIENT_INCLUDE, "-I" RUNARA_INCLUDE,
-                 "-I" VENDOR_FOLDER, "-I../third_party/", source_dir, "-c",
-                 source, "-o", object);
+  nob_cmd_append(&cmd, "-Isrc/", "-I" BUILD_FOLDER "generated",
+                 "-I" FAITH_PROTO_INCLUDE, "-I" FAITH_CLIENT_INCLUDE,
+                 "-I" RUNARA_INCLUDE, "-I" VENDOR_FOLDER, "-I../third_party/",
+                 source_dir, "-c", source, "-o", object);
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -280,7 +303,7 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
   if (release)
     nob_cmd_append(&cmd, "-O3", "-flto");
 
-  nob_cc_output(&cmd, TEST_EXECUTABLE);
+  nob_cc_output(&cmd, FAITH_BINRAY);
 
   for (size_t i = 0; i < object_count; i++) {
     nob_cmd_append(&cmd, objects[i]);
@@ -333,6 +356,9 @@ static bool build(bool release) {
   if (!ensure_runara_async(&procs, runara_build, release))
     goto cleanup;
 
+  if (!_nob_build_shaders())
+    goto cleanup;
+
   const char *source_dir = _nob_source_dir_define();
   if (!source_dir)
     goto cleanup;
@@ -362,7 +388,7 @@ static bool build(bool release) {
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
-  nob_log(INFO, "Built %s", TEST_EXECUTABLE);
+  nob_log(INFO, "Built %s", FAITH_BINRAY);
 
   result = true;
 

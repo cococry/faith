@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#ifndef RN_TEXTURE_SLOTS
+#define RN_TEXTURE_SLOTS 16
+#endif
+layout(location = 0) in vec2 v_uv;
+layout(location = 1) in vec4 v_color;
+layout(location = 2) flat in int v_layer;
+layout(location = 4) flat in int v_slot;
+layout(location = 5) flat in vec4 v_rect;
+layout(set = 0, binding = 0) uniform sampler2D u_textures[RN_TEXTURE_SLOTS];
+layout(location = 0) out vec4 out_color;
+layout(push_constant) uniform YuvMetadata {
+  layout(offset = 8) uint conversion[RN_TEXTURE_SLOTS];
+} yuv;
+#include "rounded.glsl"
+#include "sample_texture.glsl"
+vec4 convert_yuv(vec4 color, uint info) {
+  if ((info & 1u) == 0u) return color;
+  uint model = (info >> 1u) & 3u;
+  vec2 coefficients = model == 1u ? vec2(0.2126, 0.0722)
+                    : model == 2u ? vec2(0.2627, 0.0593)
+                                  : vec2(0.299, 0.114);
+  float kr = coefficients.x, kb = coefficients.y;
+  uint depth = info >> 4u;
+  if (depth == 12u) color *= 65535.0 / (4095.0 * 16.0);
+  float maximum = exp2(float(depth)) - 1.0;
+  float scale = exp2(float(depth - 8u));
+  float luma = color.g;
+  vec2 chroma = color.br - vec2(128.0 * scale / maximum);
+  if ((info & 8u) == 0u) {
+    luma = (luma - 16.0 * scale / maximum) * maximum / (219.0 * scale);
+    chroma *= maximum / (224.0 * scale);
+  }
+  vec3 rgb = vec3(luma) + vec3(
+      2.0 * (1.0 - kr) * chroma.y,
+      -2.0 * (kb * (1.0 - kb) * chroma.x + kr * (1.0 - kr) * chroma.y) / (1.0 - kr - kb),
+      2.0 * (1.0 - kb) * chroma.x);
+  return vec4(clamp(rgb, 0.0, 1.0), color.a);
+}
+void main() {
+  if (v_layer == 1) {
+    float coverage = rounded_coverage(gl_FragCoord.xy);
+    out_color = vec4(v_color.rgb, v_color.a * coverage);
+  } else {
+    out_color = convert_yuv(sample_texture(v_slot, v_uv), yuv.conversion[v_slot]) * v_color;
+  }
+}

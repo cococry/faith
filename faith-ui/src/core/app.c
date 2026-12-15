@@ -9,6 +9,7 @@
 #include "faith-proto/core/core.h"
 #include "runara/opengl.h"
 #include "runara/vulkan.h"
+#include "ui/renderer.h"
 #include "ui/window.h"
 #include <inttypes.h>
 
@@ -32,6 +33,7 @@ struct application_state_t {
   bool             needs_ui_update;
 
   struct lf_state_t *leif;
+  struct renderer_t  renderer;
 };
 
 static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
@@ -45,6 +47,9 @@ static void                _app_button_clicked(void                      *user_d
 static void                _app_button_hovered(void                      *user_data,
                                                struct lf_element_event_t *event);
 static void _app_button_held(void *user_data, struct lf_element_event_t *event);
+static void _app_render_rounded_rect(void *user, float x, float y, float width,
+                                     float height, float radius,
+                                     uint32_t color);
 
 static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
                                 const struct rn_damage_t *damage) {
@@ -60,6 +65,7 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
       .mode = RN_VK_TARGET_MANAGED,
       .user = app->win->glfw,
       .instance_extensions = window_vk_get_extensions,
+      .shader_fragment_dedicated_spirv = renderer_vulkan_fragment_shaders(),
   };
   const struct rn_init_options_t runara = {
       .render_backend =
@@ -68,11 +74,15 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
       .gl_load_proc = vulkan ? NULL : window_gl_load_proc,
       .vk_options = vulkan ? &vk : NULL,
       .log = log_runara_options(),
+      .shader_fragment_dedicated_src =
+          vulkan ? NULL : renderer_fragment_shader(RN_RENDER_BACKEND_OPENGL),
   };
   struct lf_init_options_t leif_options = {
       .log_verbose = runara.log.verbose,
       .log_quiet = runara.log.quiet,
       .runara_options = &runara,
+      .render_impl = {.render_rounded_rect = _app_render_rounded_rect},
+      .render_state = app,
   };
   struct lf_state_t *leif = lf_state_init(&leif_options);
   if (!leif)
@@ -105,6 +115,9 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
 
   if (result == RN_OK)
     result = rn_damage_target_set(rn, target);
+
+  if (result == RN_OK)
+    result = renderer_init(&app->renderer, rn);
 
   if (result != RN_OK) {
     lf_state_fini(leif);
@@ -209,6 +222,19 @@ static void _app_button_held(void                      *user_data,
   LF_STYLE_EX(&event->properties.style, color, LF_RED);
 }
 
+static void _app_render_rounded_rect(void *user, float x, float y, float width,
+                                     float height, float radius,
+                                     uint32_t color) {
+  struct application_state_t *app = user;
+  rn_result_t                 result = renderer_rounded_rect(
+      &app->renderer, (struct rn_rect_t){x, y, width, height}, radius, color);
+  if (result != RN_OK) {
+    FH_ERROR("failed to render a rounded rectangle: %s",
+             rn_result_to_str(result));
+    lf_invalidate_frame(app->leif);
+  }
+}
+
 faith_status_code_t
 application_init(struct application_state_t        **o_app,
                  const struct application_options_t *options) {
@@ -307,6 +333,7 @@ void application_fini(struct application_state_t **app) {
 
   struct application_state_t *app_val = *app;
 
+  renderer_fini(&app_val->renderer);
   lf_state_fini(app_val->leif);
   app_val->leif = NULL;
 
@@ -344,6 +371,7 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
       .user_data = &show_message,
   };
   for (uint32_t i = 0; i < 2; i++) {
+    LF_STYLE(app->leif, corner_radius, 12.0f);
     LF_STYLE(app->leif, animated, true);
     LF_STYLE(app->leif, padding, 10);
     LF_STYLE(app->leif, margin, 20);
