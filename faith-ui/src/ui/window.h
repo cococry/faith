@@ -28,6 +28,7 @@ void window_wake_event_loop(void);
 void window_wait_events(void);
 
 void window_swap_buffers(void *user_data);
+bool window_get_egl_surface(struct window_t *win, void **display, void **surface);
 
 void window_fini(struct window_t **win);
 

@@ -7,7 +7,7 @@
 #include "app.h"
 #include "core/log.h"
 #include "faith-proto/core/core.h"
-#include "runara/runara.h"
+#include "runara/opengl.h"
 #include "runara/vulkan.h"
 #include "ui/window.h"
 
@@ -32,11 +32,12 @@ struct application_state_t {
 
   struct lf_state_t *leif;
 
-  struct rn_vk_managed_surface_t *vk_surface;
 };
 
-static faith_status_code_t _app_init_leif(struct application_state_t *app,
-                                          struct rn_init_options_t   *rn_opts);
+static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
+                                 const struct rn_damage_t *damage);
+static bool                _app_init_leif(struct application_state_t *app,
+                                          bool vulkan);
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
 static bool                _app_init_vulkan(struct application_state_t *app);
 static faith_status_code_t _app_init_render(struct application_state_t *app);
@@ -46,28 +47,77 @@ static void                _app_button_hovered(void                      *user_d
                                                struct lf_element_event_t *event);
 static void _app_button_held(void *user_data, struct lf_element_event_t *event);
 
-static faith_status_code_t _app_init_leif(struct application_state_t *app,
-                                          struct rn_init_options_t   *rn_opts) {
-  assert(app && rn_opts);
-  bool opengl = rn_opts->render_backend == RN_RENDER_BACKEND_OPENGL;
-  struct lf_init_options_t leif_options = {
-      .log_verbose = rn_opts->log.verbose,
-      .log_quiet = rn_opts->log.quiet,
-      .runara_options = rn_opts,
-      .present = opengl ? window_swap_buffers : NULL,
-      .present_user_data = app->win,
+static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
+                                 const struct rn_damage_t *damage) {
+  (void)width;
+  (void)height;
+  (void)damage;
+  window_swap_buffers(user);
+  return RN_OK;
+}
+
+static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
+  const struct rn_vk_init_options_t vk = {
+      .mode = RN_VK_TARGET_MANAGED,
+      .user = app->win->glfw,
+      .instance_extensions = window_vk_get_extensions,
   };
+  const struct rn_init_options_t runara = {
+      .render_backend = vulkan ? RN_RENDER_BACKEND_VULKAN : RN_RENDER_BACKEND_OPENGL,
+      .enable_damage = true,
+      .gl_load_proc = vulkan ? NULL : window_gl_load_proc,
+      .vk_options = vulkan ? &vk : NULL,
+      .log = log_runara_options(),
+  };
+  struct lf_init_options_t leif_options = {
+      .log_verbose = runara.log.verbose,
+      .log_quiet = runara.log.quiet,
+      .runara_options = &runara,
+  };
+  struct lf_state_t *leif = lf_state_init(&leif_options);
+  if (!leif)
+    return false;
 
-  app->leif = lf_state_init(&leif_options);
-  if (!app->leif)
-    return FAITH_ERR_INVALID;
+  struct rn_state_t *rn = lf_runara_state(leif);
+  struct rn_damage_target_t *target;
+  rn_result_t result;
+  if (vulkan) {
+    const struct rn_vk_surface_impl_t impl = {
+        .user = app->win->glfw,
+        .create_vk_surface = window_vk_create_surface,
+        .framebuffer_size = window_get_framebuffer_size_cb,
+    };
+    struct rn_vk_managed_surface_t *surface;
+    result = rn_vk_surface_create(rn, &impl, &surface);
+    if (result == RN_OK)
+      result = rn_damage_target_create(rn, NULL, &target);
+  } else {
+    void *display, *surface;
+    result = window_get_egl_surface(app->win, &display, &surface)
+        ? rn_gl_egl_damage_target_create(rn, display, surface, &target)
+        : RN_ERROR_BACKEND;
+    if (result != RN_OK) {
+      const struct rn_present_impl_t present = {.user = app->win, .present = _app_swap_gl};
+      result = rn_damage_target_create(rn, &present, &target);
+    }
+  }
 
+  if (result == RN_OK)
+    result = rn_damage_target_set(rn, target);
+
+  if (result != RN_OK) {
+    lf_state_fini(leif);
+    return false;
+  }
+
+  app->leif = leif;
+  lf_set_clear_color(leif, UINT32_C(0x1a1a1aff));
   if (app->win->cursor_inside)
     lf_cursor_pos_event(app->leif, app->win->cursor_x, app->win->cursor_y);
 
-  lf_set_clear_color(app->leif, UINT32_C(0x1a1a1aff));
-  return FAITH_OK;
+  return true;
 }
+
 static faith_status_code_t _app_init_profiles(struct application_state_t *app) {
   assert(app);
 
@@ -102,29 +152,7 @@ static bool _app_init_vulkan(struct application_state_t *app) {
   if (!app->win)
     return false;
 
-  const struct rn_vk_init_options_t vk = {
-      .mode = RN_VK_TARGET_MANAGED,
-      .user = app->win->glfw,
-      .instance_extensions = window_vk_get_extensions,
-  };
-
-  const struct rn_vk_surface_impl_t surface_impl = {
-      .user = app->win->glfw,
-      .create_vk_surface = window_vk_create_surface,
-      .framebuffer_size = window_get_framebuffer_size_cb,
-  };
-
-  struct rn_init_options_t runara_options = {
-      .render_backend = RN_RENDER_BACKEND_VULKAN,
-      .vk_options = &vk,
-      .log = log_runara_options(),
-  };
-
-  if (_app_init_leif(app, &runara_options) != FAITH_OK)
-    return false;
-
-  struct rn_state_t *rn = lf_runara_state(app->leif);
-  return rn_vk_surface_create(rn, &surface_impl, &app->vk_surface) == RN_OK;
+  return _app_init_leif(app, true);
 }
 
 static faith_status_code_t _app_init_render(struct application_state_t *app) {
@@ -138,8 +166,6 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
 
   if (!_app_init_vulkan(app)) {
     FH_WARN("failed to initialize Vulkan rendering. Trying OpenGL...");
-    lf_state_fini(app->leif);
-    app->leif = NULL;
     window_fini(&app->win);
 
     app->win =
@@ -147,13 +173,7 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
     if (!app->win)
       return FAITH_ERR_INVALID;
 
-    struct rn_init_options_t runara_options = {
-        .render_backend = RN_RENDER_BACKEND_OPENGL,
-        .gl_load_proc = window_gl_load_proc,
-        .log = log_runara_options(),
-    };
-
-    if (_app_init_leif(app, &runara_options) != FAITH_OK)
+    if (!_app_init_leif(app, false))
       return FAITH_ERR_INVALID;
 
     FH_INFO("OpenGL fallback renderer successfully initialized.");
@@ -234,7 +254,7 @@ faith_status_code_t application_run(struct application_state_t *app) {
     }
 
     app->needs_ui_update = false;
-    _FH_CHECK_SCOPED(application_render_frame(app));
+    _FH_CHECK_SCOPED(application_render_frame(app, NULL));
   }
 
   return FAITH_OK;
@@ -265,8 +285,10 @@ void application_mouse_button_event(struct application_state_t *app,
 }
 
 void application_request_redraw(struct application_state_t *app) {
-  if (app->leif)
+  if (app->leif) {
+    rn_invalidate_damage(lf_runara_state(app->leif));
     lf_invalidate_frame(app->leif);
+  }
 
   application_request_ui_update(app);
 }
@@ -277,6 +299,7 @@ void application_fini(struct application_state_t **app) {
   struct application_state_t *app_val = *app;
 
   lf_state_fini(app_val->leif);
+  app_val->leif = NULL;
 
   window_fini(&app_val->win);
   window_fini_windowing();
@@ -289,15 +312,27 @@ void application_fini(struct application_state_t **app) {
   log_close();
 }
 
-faith_status_code_t application_render_frame(struct application_state_t *app) {
+faith_status_code_t application_render_frame(struct application_state_t *app,
+                                              const struct rn_damage_t *damage) {
+  if (damage && damage->count && !damage->rects)
+    return FAITH_ERR_INVALID;
+
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
   if (w <= 0 || h <= 0) {
     lf_cancel_mouse_input(app->leif);
+    rn_invalidate_damage(lf_runara_state(app->leif));
+    lf_invalidate_frame(app->leif);
     return FAITH_OK;
   }
 
   lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
+  struct rn_state_t *rn = lf_runara_state(app->leif);
+  if (rn_set_frame_damage(rn, damage) != RN_OK)
+    return FAITH_ERR_INVALID;
+
+  if (damage && damage->count)
+    lf_invalidate_frame(app->leif);
 
   LF_STYLE(app->leif, direction, LF_LAYOUT_VERTICAL);
   lf_begin(app->leif);
@@ -321,9 +356,14 @@ faith_status_code_t application_render_frame(struct application_state_t *app) {
   }
 
   if (lf_end(app->leif)) {
-    printf("frame was rendered.\n");
+    if (rn_frame_skipped(rn)) {
+      lf_invalidate_frame(app->leif);
+    } else {
+      printf("frame was rendered.\n");
+    }
   }
 
+  rn_set_frame_damage(rn, NULL);
   return FAITH_OK;
 }
 

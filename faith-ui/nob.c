@@ -31,7 +31,7 @@ static const char *source_names[] = {"main",           "core/profiles",
 #define FAITH_PROTO_LIBRARY "../faith-proto/build/libfaith_proto.a"
 
 #define RUNARA_REPO    "https://github.com/cococry/runara.git"
-#define RUNARA_VERSION "4.9.2"
+#define RUNARA_VERSION "4.9.1"
 
 #define VENDOR_FOLDER  "vendor"
 #define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
@@ -54,6 +54,7 @@ static const char runara_c_args[] = "-Dc_args=[" RUNARA_STBDS_SYMBOL(
 #undef RUNARA_STBDS_SYMBOL
 
 static const char *_nob_source_dir_define(void);
+static bool _nob_patch_runara(void);
 
 static const char *_nob_source_dir_define(void) {
   const char *path = nob_get_current_dir_temp();
@@ -75,6 +76,23 @@ static const char *_nob_source_dir_define(void) {
   define[length++] = '"';
   define[length] = '\0';
   return define;
+}
+
+static bool _nob_patch_runara(void) {
+  if (nob_file_exists(RUNARA_FOLDER "/src/damage.c"))
+    return true;
+
+  const char *root = nob_get_current_dir_temp();
+  if (!root)
+    return false;
+
+  const char *patch = nob_temp_sprintf("%s/vendor/runara-damage.patch", root);
+  Cmd cmd = {0};
+  nob_cmd_append(&cmd, "git", "-C", RUNARA_FOLDER, "apply", "--ignore-space-change",
+                  patch);
+  bool result = nob_cmd_run(&cmd);
+  nob_cmd_free(cmd);
+  return result;
 }
 
 typedef struct {
@@ -196,7 +214,7 @@ static bool required_files_exist(void) {
 }
 
 static bool ensure_runara_async(Procs *procs, const char *runara_build,
-                                const char *runara_library, bool release) {
+                                bool release) {
   Cmd  cmd = {0};
   bool result = false;
 
@@ -216,6 +234,9 @@ static bool ensure_runara_async(Procs *procs, const char *runara_build,
     cmd.count = 0;
   }
 
+  if (!_nob_patch_runara())
+    goto cleanup;
+
   if (!nob_file_exists(nob_temp_sprintf("%s/build.ninja", runara_build))) {
     nob_log(INFO, "Configuring Runara");
 
@@ -229,11 +250,6 @@ static bool ensure_runara_async(Procs *procs, const char *runara_build,
       goto cleanup;
 
     cmd.count = 0;
-  }
-
-  if (nob_file_exists(runara_library)) {
-    result = true;
-    goto cleanup;
   }
 
   nob_log(INFO, "Building Runara");
@@ -302,7 +318,12 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
       "-lglfw",
 
       /* Runara dependencies */
-      "-lGL", "-lvulkan", "-lshaderc_shared", "-lharfbuzz", "-lfreetype",
+#ifdef _WIN32
+      "-lopengl32", "-lvulkan-1",
+#else
+      "-lGL", "-ldl", "-lvulkan",
+#endif
+      "-lshaderc_shared", "-lharfbuzz", "-lfreetype",
       "-licui18n", "-licuuc", "-lstdc++", "-lm", "-lpthread");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
@@ -330,7 +351,7 @@ static bool build(bool release) {
   if (!nob_mkdir_if_not_exists(OBJECT_FOLDER))
     goto cleanup;
 
-  if (!ensure_runara_async(&procs, runara_build, runara_library, release))
+  if (!ensure_runara_async(&procs, runara_build, release))
     goto cleanup;
 
   const char *source_dir = _nob_source_dir_define();

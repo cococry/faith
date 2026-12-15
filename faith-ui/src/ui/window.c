@@ -12,10 +12,15 @@
 #include <math.h>
 #include <stdlib.h>
 
+#define GLFW_NATIVE_INCLUDE_NONE
+#define GLFW_EXPOSE_NATIVE_EGL
+typedef void *EGLDisplay;
+typedef void *EGLContext;
+typedef void *EGLSurface;
 #ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
-#include <GLFW/glfw3native.h>
 #endif
+#include <GLFW/glfw3native.h>
 
 #include "core/log.h"
 
@@ -132,7 +137,17 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
   }
 
   glfwWindowHint(GLFW_CLIENT_API, client_api);
+  if (client_api == GLFW_OPENGL_API) {
+    glfwWindowHint(GLFW_STENCIL_BITS, 8);
+    glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+  }
+
   win->glfw = glfwCreateWindow(width, height, title, NULL, NULL);
+  if (!win->glfw && client_api == GLFW_OPENGL_API) {
+    glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_NATIVE_CONTEXT_API);
+    win->glfw = glfwCreateWindow(width, height, title, NULL, NULL);
+  }
+
   if (!win->glfw) {
     FH_ERROR("failed to create GLFW window");
     free(win);
@@ -174,6 +189,15 @@ void window_wait_events(void) { glfwWaitEvents(); }
 void window_swap_buffers(void *user_data) {
   struct window_t *win = user_data;
   glfwSwapBuffers(win->glfw);
+}
+
+bool window_get_egl_surface(struct window_t *win, void **display, void **surface) {
+  if (glfwGetWindowAttrib(win->glfw, GLFW_CONTEXT_CREATION_API) != GLFW_EGL_CONTEXT_API)
+    return false;
+
+  *display = glfwGetEGLDisplay();
+  *surface = glfwGetEGLSurface(win->glfw);
+  return *display && *surface;
 }
 
 void window_fini(struct window_t **win) {

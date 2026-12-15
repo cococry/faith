@@ -1,3 +1,4 @@
 !/vendor/
 /vendor/*
 !/vendor/leif.h
+!/vendor/runara-damage.patch
