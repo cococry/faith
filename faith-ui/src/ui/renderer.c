@@ -81,7 +81,8 @@ rn_result_t renderer_rounded_rect(struct renderer_t *renderer,
   if (!isfinite(radius_squared))
     return RN_ERROR_OVERFLOW;
 
-  /* layer one marks our procedural quads; constant UVs carry r and r squared */
+  /* layer one marks our procedural quads. the constant UVs carry r and r
+   * squared */
   struct rn_image_t image = renderer->rounded_marker;
   image.layer = 1;
   image.uv[0] = image.uv[2] = radius;

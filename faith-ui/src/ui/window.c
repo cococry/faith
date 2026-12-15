@@ -155,8 +155,11 @@ static void _window_update_refresh_interval(struct window_t *win) {
   }
 
   const GLFWvidmode *mode = selected ? glfwGetVideoMode(selected) : NULL;
-  win->refresh_interval =
+  float              new_interval =
       mode && mode->refreshRate > 0 ? 1.0 / mode->refreshRate : 1.0 / 60.0;
+  if (win->refresh_interval != new_interval)
+    FH_INFO("Rendering animations at %iHz", mode->refreshRate);
+  win->refresh_interval = new_interval;
 }
 
 static void _window_pos_callback(GLFWwindow *window, int x, int y) {
