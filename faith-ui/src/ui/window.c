@@ -31,13 +31,15 @@ static void _window_refresh_callback(GLFWwindow *window);
 static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
                                                 int height);
 static void _window_publish_cursor_pos(struct application_state_t *state,
-                                       const struct window_t *win);
+                                       const struct window_t      *win);
 static void _window_mouse_button_callback(GLFWwindow *window, int button,
                                           int action, int mods);
 
 static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
                                         double ypos);
 static void _window_cursor_enter_callback(GLFWwindow *window, int entered);
+static void _window_update_refresh_interval(struct window_t *win);
+static void _window_pos_callback(GLFWwindow *window, int x, int y);
 
 static void _window_close_callback(GLFWwindow *window) {
   struct application_state_t *state = glfwGetWindowUserPointer(window);
@@ -58,11 +60,15 @@ static void _window_framebuffer_resize_callback(GLFWwindow *window, int width,
   (void)width;
   (void)height;
 
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+  if (state)
+    _window_update_refresh_interval(application_get_window(state));
+
   _window_refresh_callback(window);
 }
 
 static void _window_publish_cursor_pos(struct application_state_t *state,
-                                       const struct window_t *win) {
+                                       const struct window_t      *win) {
   application_cursor_pos_event(state, win->cursor_inside ? win->cursor_x : NAN,
                                win->cursor_inside ? win->cursor_y : NAN);
 }
@@ -82,7 +88,7 @@ static void _window_mouse_button_callback(GLFWwindow *window, int button,
   /* the queued message has the edge position even if the cursor has moved */
   DWORD message_pos = GetMessagePos();
   POINT point = {GET_X_LPARAM(message_pos), GET_Y_LPARAM(message_pos)};
-  bool has_edge_pos = ScreenToClient(glfwGetWin32Window(window), &point);
+  bool  has_edge_pos = ScreenToClient(glfwGetWin32Window(window), &point);
   if (has_edge_pos)
     application_cursor_pos_event(state, (float)point.x, (float)point.y);
 #endif
@@ -97,7 +103,7 @@ static void _window_mouse_button_callback(GLFWwindow *window, int button,
 static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
                                         double ypos) {
   struct application_state_t *state = glfwGetWindowUserPointer(window);
-  struct window_t *win = application_get_window(state);
+  struct window_t            *win = application_get_window(state);
   if (!win)
     return;
 
@@ -109,12 +115,56 @@ static void _window_cursor_pos_callback(GLFWwindow *window, double xpos,
 
 static void _window_cursor_enter_callback(GLFWwindow *window, int entered) {
   struct application_state_t *state = glfwGetWindowUserPointer(window);
-  struct window_t *win = application_get_window(state);
+  struct window_t            *win = application_get_window(state);
   if (!win)
     return;
 
   win->cursor_inside = entered == GLFW_TRUE;
   _window_publish_cursor_pos(state, win);
+}
+
+static void _window_update_refresh_interval(struct window_t *win) {
+  if (!win)
+    return;
+
+  GLFWmonitor *selected = glfwGetWindowMonitor(win->glfw);
+  if (!selected) {
+    int x, y, width, height, count;
+    glfwGetWindowPos(win->glfw, &x, &y);
+    glfwGetWindowSize(win->glfw, &width, &height);
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    int64_t       largest = 0;
+    selected = glfwGetPrimaryMonitor();
+    for (int i = 0; i < count; i++) {
+      int mx, my, mw, mh;
+      glfwGetMonitorWorkarea(monitors[i], &mx, &my, &mw, &mh);
+      int64_t left = x > mx ? x : mx;
+      int64_t top = y > my ? y : my;
+      int64_t right = (int64_t)x + width < (int64_t)mx + mw ? (int64_t)x + width
+                                                            : (int64_t)mx + mw;
+      int64_t bottom = (int64_t)y + height < (int64_t)my + mh
+                           ? (int64_t)y + height
+                           : (int64_t)my + mh;
+      int64_t area =
+          right > left && bottom > top ? (right - left) * (bottom - top) : 0;
+      if (area > largest) {
+        largest = area;
+        selected = monitors[i];
+      }
+    }
+  }
+
+  const GLFWvidmode *mode = selected ? glfwGetVideoMode(selected) : NULL;
+  win->refresh_interval =
+      mode && mode->refreshRate > 0 ? 1.0 / mode->refreshRate : 1.0 / 60.0;
+}
+
+static void _window_pos_callback(GLFWwindow *window, int x, int y) {
+  (void)x;
+  (void)y;
+  struct application_state_t *state = glfwGetWindowUserPointer(window);
+  if (state)
+    _window_update_refresh_interval(application_get_window(state));
 }
 
 faith_status_code_t window_init_windowing(void) {
@@ -164,16 +214,18 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
 
   glfwSetFramebufferSizeCallback(win->glfw,
                                  _window_framebuffer_resize_callback);
-  
-  glfwSetMouseButtonCallback(win->glfw,
-                                 _window_mouse_button_callback);
+
+  glfwSetMouseButtonCallback(win->glfw, _window_mouse_button_callback);
   glfwSetCursorPosCallback(win->glfw, _window_cursor_pos_callback);
   glfwSetCursorEnterCallback(win->glfw, _window_cursor_enter_callback);
+  glfwSetWindowPosCallback(win->glfw, _window_pos_callback);
+  _window_update_refresh_interval(win);
   double x = 0, y = 0;
   glfwGetCursorPos(win->glfw, &x, &y);
   win->cursor_x = (float)x;
   win->cursor_y = (float)y;
-  win->cursor_inside = glfwGetWindowAttrib(win->glfw, GLFW_HOVERED) == GLFW_TRUE;
+  win->cursor_inside =
+      glfwGetWindowAttrib(win->glfw, GLFW_HOVERED) == GLFW_TRUE;
 
   return win;
 }
@@ -181,6 +233,12 @@ struct window_t *window_create(uint32_t width, uint32_t height, int client_api,
 void window_set_event_interval(double interval) {
   glfwWaitEventsTimeout(interval);
 }
+
+double window_get_refresh_interval(const struct window_t *win) {
+  return win->refresh_interval;
+}
+
+void window_poll_events(void) { glfwPollEvents(); }
 
 void window_wake_event_loop(void) { glfwPostEmptyEvent(); }
 
@@ -191,8 +249,10 @@ void window_swap_buffers(void *user_data) {
   glfwSwapBuffers(win->glfw);
 }
 
-bool window_get_egl_surface(struct window_t *win, void **display, void **surface) {
-  if (glfwGetWindowAttrib(win->glfw, GLFW_CONTEXT_CREATION_API) != GLFW_EGL_CONTEXT_API)
+bool window_get_egl_surface(struct window_t *win, void **display,
+                            void **surface) {
+  if (glfwGetWindowAttrib(win->glfw, GLFW_CONTEXT_CREATION_API) !=
+      GLFW_EGL_CONTEXT_API)
     return false;
 
   *display = glfwGetEGLDisplay();

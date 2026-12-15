@@ -10,6 +10,7 @@
 #include "runara/opengl.h"
 #include "runara/vulkan.h"
 #include "ui/window.h"
+#include <inttypes.h>
 
 #define LEIF_IMPLEMENTATION
 #include "leif.h"
@@ -31,13 +32,11 @@ struct application_state_t {
   bool             needs_ui_update;
 
   struct lf_state_t *leif;
-
 };
 
 static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
-                                 const struct rn_damage_t *damage);
-static bool                _app_init_leif(struct application_state_t *app,
-                                          bool vulkan);
+                                const struct rn_damage_t *damage);
+static bool        _app_init_leif(struct application_state_t *app, bool vulkan);
 static faith_status_code_t _app_init_profiles(struct application_state_t *app);
 static bool                _app_init_vulkan(struct application_state_t *app);
 static faith_status_code_t _app_init_render(struct application_state_t *app);
@@ -48,7 +47,7 @@ static void                _app_button_hovered(void                      *user_d
 static void _app_button_held(void *user_data, struct lf_element_event_t *event);
 
 static rn_result_t _app_swap_gl(void *user, uint32_t width, uint32_t height,
-                                 const struct rn_damage_t *damage) {
+                                const struct rn_damage_t *damage) {
   (void)width;
   (void)height;
   (void)damage;
@@ -63,7 +62,8 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
       .instance_extensions = window_vk_get_extensions,
   };
   const struct rn_init_options_t runara = {
-      .render_backend = vulkan ? RN_RENDER_BACKEND_VULKAN : RN_RENDER_BACKEND_OPENGL,
+      .render_backend =
+          vulkan ? RN_RENDER_BACKEND_VULKAN : RN_RENDER_BACKEND_OPENGL,
       .enable_damage = true,
       .gl_load_proc = vulkan ? NULL : window_gl_load_proc,
       .vk_options = vulkan ? &vk : NULL,
@@ -78,9 +78,9 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
   if (!leif)
     return false;
 
-  struct rn_state_t *rn = lf_runara_state(leif);
+  struct rn_state_t         *rn = lf_runara_state(leif);
   struct rn_damage_target_t *target;
-  rn_result_t result;
+  rn_result_t                result;
   if (vulkan) {
     const struct rn_vk_surface_impl_t impl = {
         .user = app->win->glfw,
@@ -94,10 +94,11 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
   } else {
     void *display, *surface;
     result = window_get_egl_surface(app->win, &display, &surface)
-        ? rn_gl_egl_damage_target_create(rn, display, surface, &target)
-        : RN_ERROR_BACKEND;
+                 ? rn_gl_egl_damage_target_create(rn, display, surface, &target)
+                 : RN_ERROR_BACKEND;
     if (result != RN_OK) {
-      const struct rn_present_impl_t present = {.user = app->win, .present = _app_swap_gl};
+      const struct rn_present_impl_t present = {.user = app->win,
+                                                .present = _app_swap_gl};
       result = rn_damage_target_create(rn, &present, &target);
     }
   }
@@ -191,7 +192,6 @@ static faith_status_code_t _app_init_render(struct application_state_t *app) {
 
 static void _app_button_clicked(void                      *user_data,
                                 struct lf_element_event_t *event) {
-  event->properties.style.color = LF_BLUE;
   bool *show_message = user_data;
   *show_message = !*show_message;
   printf("clicked.\n");
@@ -200,13 +200,13 @@ static void _app_button_clicked(void                      *user_data,
 static void _app_button_hovered(void                      *user_data,
                                 struct lf_element_event_t *event) {
   (void)user_data;
-  event->properties.style.color = LF_GREEN;
+  LF_STYLE_EX(&event->properties.style, padding, 40);
 }
 
 static void _app_button_held(void                      *user_data,
                              struct lf_element_event_t *event) {
   (void)user_data;
-  event->properties.style.color = LF_RED;
+  LF_STYLE_EX(&event->properties.style, color, LF_RED);
 }
 
 faith_status_code_t
@@ -240,11 +240,19 @@ application_init(struct application_state_t        **o_app,
 
 faith_status_code_t application_run(struct application_state_t *app) {
   app->needs_ui_update = true;
+  double frame_started = 0;
 
   while (app->running) {
     if (!app->needs_ui_update) {
       if (lf_take_update_request(app->leif)) {
-        window_set_event_interval(0.1);
+        double wait = window_get_refresh_interval(app->win) -
+                      (glfwGetTime() - frame_started);
+        if (wait > 0) {
+          window_set_event_interval(wait);
+        } else {
+          window_poll_events();
+        }
+
         app->needs_ui_update = true;
       } else {
         window_wait_events();
@@ -254,7 +262,8 @@ faith_status_code_t application_run(struct application_state_t *app) {
     }
 
     app->needs_ui_update = false;
-    _FH_CHECK_SCOPED(application_render_frame(app, NULL));
+    frame_started = glfwGetTime();
+    _FH_CHECK_SCOPED(application_render_frame(app));
   }
 
   return FAITH_OK;
@@ -312,11 +321,7 @@ void application_fini(struct application_state_t **app) {
   log_close();
 }
 
-faith_status_code_t application_render_frame(struct application_state_t *app,
-                                              const struct rn_damage_t *damage) {
-  if (damage && damage->count && !damage->rects)
-    return FAITH_ERR_INVALID;
-
+faith_status_code_t application_render_frame(struct application_state_t *app) {
   int w, h;
   glfwGetFramebufferSize(app->win->glfw, &w, &h);
   if (w <= 0 || h <= 0) {
@@ -328,11 +333,6 @@ faith_status_code_t application_render_frame(struct application_state_t *app,
 
   lf_resize_canvas(app->leif, (uint32_t)w, (uint32_t)h);
   struct rn_state_t *rn = lf_runara_state(app->leif);
-  if (rn_set_frame_damage(rn, damage) != RN_OK)
-    return FAITH_ERR_INVALID;
-
-  if (damage && damage->count)
-    lf_invalidate_frame(app->leif);
 
   LF_STYLE(app->leif, direction, LF_LAYOUT_VERTICAL);
   lf_begin(app->leif);
@@ -341,25 +341,48 @@ faith_status_code_t application_render_frame(struct application_state_t *app,
   const struct lf_button_options_t button = {
       .on_click = _app_button_clicked,
       .on_hover = _app_button_hovered,
-      .on_hold = _app_button_held,
       .user_data = &show_message,
   };
   for (uint32_t i = 0; i < 2; i++) {
-    LF_STYLE(app->leif, padding, 100);
+    LF_STYLE(app->leif, animated, true);
+    LF_STYLE(app->leif, padding, 10);
     LF_STYLE(app->leif, margin, 20);
     lf_button_ex(app->leif, "Click me!", &button);
   }
 
   if (show_message) {
     LF_STYLE(app->leif, text_color, LF_WHITE);
+    LF_STYLE(app->leif, margin, 20);
     lf_text(app->leif, "You clicked me :3");
   }
+
+  const struct lf_damage_t *damage = lf_get_damage_rects(app->leif);
+  struct rn_damage_rect_t   rects[LF_MAX_DAMAGE_RECTS];
+  struct rn_damage_t        frame_damage = {.rects = rects};
+  if (damage) {
+    frame_damage.count = damage->count;
+    for (size_t i = 0; i < damage->count; i++) {
+      const struct lf_damage_rect_t *rect = &damage->rects[i];
+      rects[i] = (struct rn_damage_rect_t){rect->x, rect->y, rect->width,
+                                           rect->height};
+    }
+  }
+
+  if (rn_set_frame_damage(rn, damage ? &frame_damage : NULL) != RN_OK)
+    return FAITH_ERR_INVALID;
 
   if (lf_end(app->leif)) {
     if (rn_frame_skipped(rn)) {
       lf_invalidate_frame(app->leif);
     } else {
-      printf("frame was rendered.\n");
+      struct rn_damage_rect_t redrawn;
+      FH_INFO("===================================");
+      for (size_t i = 0; rn_get_frame_damage_rect(rn, i, &redrawn); i++) {
+        FH_INFO("REDRAWING REGION %zu x=%" PRId32 " y=%" PRId32
+                " width=%" PRIu32 " height=%" PRIu32,
+                i + 1, redrawn.x, redrawn.y, redrawn.width, redrawn.height);
+      }
+      FH_INFO("===================================");
     }
   }
 
