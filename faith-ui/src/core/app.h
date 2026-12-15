@@ -25,10 +25,11 @@ void                application_fini(struct application_state_t **app);
 void application_request_close(struct application_state_t *app);
 void application_request_ui_update(struct application_state_t *app);
 void application_request_redraw(struct application_state_t *app);
-void application_cursor_pos_event(struct application_state_t *app, float x, float y);
+void application_cursor_pos_event(struct application_state_t *app, float x,
+                                  float y);
 void application_mouse_button_event(struct application_state_t *app,
                                     uint8_t button, bool pressed);
 
 faith_status_code_t application_render_frame(struct application_state_t *app);
 
-struct window_t* application_get_window(struct application_state_t *app);
+struct window_t *application_get_window(struct application_state_t *app);

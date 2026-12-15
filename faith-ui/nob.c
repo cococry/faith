@@ -286,24 +286,24 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
     nob_cmd_append(&cmd, objects[i]);
   }
 
-  nob_cmd_append(
-      &cmd, "-Wl,--start-group", FAITH_CLIENT_LIBRARY, FAITH_MLS_LIBRARY,
-      "-Wl,--end-group", FAITH_PROTO_LIBRARY, runara_library,
+  nob_cmd_append(&cmd, "-Wl,--start-group", FAITH_CLIENT_LIBRARY,
+                 FAITH_MLS_LIBRARY, "-Wl,--end-group", FAITH_PROTO_LIBRARY,
+                 runara_library,
 
-      /* Faith dependencies */
-      "-lssl", "-lcrypto", "-lsqlite3",
+                 /* Faith dependencies */
+                 "-lssl", "-lcrypto", "-lsqlite3",
 
-      /* GLFW */
-      "-lglfw",
+                 /* GLFW */
+                 "-lglfw",
 
-      /* Runara dependencies */
+  /* Runara dependencies */
 #ifdef _WIN32
-      "-lopengl32", "-lvulkan-1",
+                 "-lopengl32", "-lvulkan-1",
 #else
-      "-lGL", "-ldl", "-lvulkan",
+                 "-lGL", "-ldl", "-lvulkan",
 #endif
-      "-lshaderc_shared", "-lharfbuzz", "-lfreetype",
-      "-licui18n", "-licuuc", "-lstdc++", "-lm", "-lpthread");
+                 "-lshaderc_shared", "-lharfbuzz", "-lfreetype", "-licui18n",
+                 "-licuuc", "-lstdc++", "-lm", "-lpthread");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
