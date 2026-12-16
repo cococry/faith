@@ -34,7 +34,9 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 
 struct lf_state_t;
 #if defined(LEIF_RUNARA) && LEIF_RUNARA
@@ -106,38 +108,53 @@ enum lf_sizing_t {
 };
 
 struct lf_render_implementation_t {
+  /* Required. Custom renderers are expected to initialize their render pass
+   * here. */
   void (*begin_render)(void *ext_state);
+  /* Required. Custom renderers are expected to render the given text at the
+   * given absolute pixel positions with the given font. */
   void (*render_text)(void *ext_state, float x, float y, const char *text,
                       void *font, uint32_t color);
-  /* required. custom renderers should include painted text in the measured
-   * bounds.
+  /* Required. Custom renderers are expected to return the exact painted text
+   * bounds, including glyph overhang. Failing to do so may result in incorrect
+   * partial re-rendering.
    */
   void (*measure_text)(void *ext_state, const char *text, void *font,
                        float *o_width, float *o_height);
+  /* Required. Custom renderers are expected to have drawn their queued list of
+   * elements of the current pass after this function exits. */
   void (*end_render)(void *ext_state);
+  /* Optional. Tear down callback for a custom renderer. */
   void (*render_fini)(void *ext_state);
+  /* Required. Custom renderers are expected to return a font handle that
+   * stays valid during the lifetime of the runara state. */
   void *(*font_load)(void *ext_state, const char *path, uint32_t size_px,
                      uint32_t face_index);
+  /* Optional. Resize callback for a custom renderer. */
   void (*resize_canvas)(void *ext_state, uint32_t width, uint32_t height);
   void (*render_rect)(void *ext_state, float x, float y, float width,
                       float height, uint32_t color);
-  /* optional. clips subsequent text draws in screen coordinates. copy the
+  /* Optional. clips subsequent text draws in screen coordinates. copy the
    * rectangle during the call. NULL clears the clip.
    */
   void (*set_text_clip)(void *ext_state, const struct lf_rect_t *clip);
-  /* optional pair. Leif passes the same positive max_width to measurement
-   * and drawing. the regular text callbacks are used without both hooks
-   * or a positive width limit.
+  /* Optional. The regular text measuring callback (measure_text) is used when
+   * this is not provided. Note that not providing this callback can result in
+   * undesirable visual outcomes.
    */
   void (*measure_text_wrapped)(void *ext_state, const char *text, void *font,
                                float max_width, float *o_width,
                                float *o_height);
+  /* Optional. The regular text rendering callback (render_text) is used when
+   * this is not provided. Note that not providing this callback can result in
+   * undesirable visual outcomes.
+   */
   void (*render_text_wrapped)(void *ext_state, float x, float y,
                               const char *text, void *font, float max_width,
                               uint32_t color);
-  /* optional. clears the target to a packed rgba color before drawing. */
+  /* Optional. clears the target to a packed RGBA color before drawing. */
   void (*clear_color)(void *ext_state, uint32_t color);
-  /* optional rounded-background renderer. radius and bounds are in pixels.
+  /* Optional rounded-background renderer. radius and bounds are in pixels.
    * without it, positive corner_radius falls back to render_rect and warns
    * once per state. radius is clamped to half the shorter side.
    */
@@ -145,17 +162,17 @@ struct lf_render_implementation_t {
                               float height, float radius, uint32_t color);
 };
 
-/* an easing function that can be used to interpolate values for an animation.
+/* An easing function that can be used to interpolate values for an animation.
  * easing receives progress in [0, 1] and returns the interpolation factor.
  */
 typedef float (*lf_animation_func_t)(float progress);
 
-/* linear easing function, pass as animation_func in element style */
+/* Linear easing function, pass as animation_func in element style */
 float lf_animate_linear(float progress);
-/* quadratic ease out easing function, pass as animation_func in element style
+/* Quadratic ease out easing function, pass as animation_func in element style
  */
 float lf_animate_quadratic_ease_out(float progress);
-/* cubic ease out easing function, pass as animation_func in element style */
+/* Cubic ease out easing function, pass as animation_func in element style */
 float lf_animate_cubic_ease_out(float progress);
 
 struct lf_style_t {
@@ -163,36 +180,41 @@ struct lf_style_t {
       padding_right, padding_top, padding_bottom;
   uint32_t color; /* element background */
   uint32_t text_color;
-  /* background corner radius in pixels. zero keeps square corners. */
+  /* Background corner radius in pixels. zero keeps square corners. */
   float                      corner_radius;
   enum lf_layout_direction_t direction;
   enum lf_sizing_t           sizing;
-  /* a positive fixed_size sets both axes in pixels and takes precedence.
+  /* A positive fixed_size sets both axes in pixels and takes precedence.
    * fixed_size_percent sizes each axis relative to the parent's content box
    * (50 means half). both overrides include padding. zero leaves an override
    * unset.
    */
   float fixed_size, fixed_size_percent;
   bool  animated;
-  /* in seconds. default is 0.15 */
+  /* In seconds. default is 0.15 */
   float animation_time;
-  /* easing function for animations. default is cubic ease-out */
+  /* Easing function for animations. default is cubic ease-out */
   lf_animation_func_t animation_func;
-  /* optional stable identity for animated text/divs or buttons without an id.
+  /* Optional stable identity for animated text/divs or buttons without an id.
    * zero identifies the element by its submission position and kind.
    */
   lf_id_t animation_id;
 };
 
 struct lf_interaction_t {
-  bool clicked; /* the press and release both hit the element */
-  bool held; /* the element owns the current press, even outside its bounds */
-  bool hovered; /* the current cursor is over the element */
+  /* Returns if the press and release both hit the element */
+  bool clicked;
+  /* Returns if the element owns the currently active press, even outside its
+   * bounds */
+  bool held;
+  /* Returns if the current cursor is over the element */
+  bool hovered;
 };
 
 struct lf_element_id_t {
   lf_id_t key;
-  size_t  ordinal; /* zero for explicit ids */
+  /* Zero (0) for explicit ids */
+  size_t  ordinal; 
 };
 
 enum lf_event_type_t {
@@ -214,8 +236,8 @@ struct lf_element_event_t {
   struct lf_interaction_t interaction;
   /* base bounds used for hit testing */
   struct lf_rect_t bounds;
-  /* changes to these properties affect only this pass. text remains valid
-   * through lf_end, just like other submitted text.
+  /* IMPORTANT: Changes to these properties affect only this pass. text remains
+   * valid through lf_end, just like other submitted text.
    */
   struct lf_element_properties_t properties;
 };
@@ -224,19 +246,38 @@ typedef void (*lf_event_callback_t)(void                      *user_data,
                                     struct lf_element_event_t *event);
 
 struct lf_button_options_t {
-  lf_id_t             id; /* zero uses the automatic id */
+  /* Zero (0) uses the automatic id */
+  lf_id_t             id; 
   lf_event_callback_t on_click;
   lf_event_callback_t on_hover;
   lf_event_callback_t on_hold;
   void               *user_data;
 };
 
+enum lf_log_level_t {
+  LF_LL_INFO,
+  LF_LL_WARN,
+  LF_LL_ERROR,
+  LF_LL_FATAL,
+};
+
+/* called once per destination with arguments valid for the duration of the call. */
+typedef void (*lf_log_write_fn_t)(FILE *stream, enum lf_log_level_t level,
+                                  const char *subsystem, const char *function,
+                                  const char *file, int line, const char *format,
+                                  va_list args);
+
 struct lf_init_options_t {
+  /* Enables a leif-owned logfile when log_stream is NULL. the default directory
+   * is $XDG_STATE_HOME/leif/logs (or ~/.local/state/leif/logs) on Unix and
+   * %LOCALAPPDATA%\leif\logs on Windows. */
   bool logfile;
+  /* Enables informational logs. */
   bool log_verbose;
+  /* Suppresses console output while file logging stays active. */
   bool log_quiet;
 
-  /* the callback table and its context are used in custom renderer mode.
+  /* The callback table and its context are used in custom renderer mode.
    * Runara mode also accepts the optional render_rounded_rect hook with this
    * context; the remaining callbacks stay owned by Leif. measurement runs
    * during layout, outside begin_render and end_render.
@@ -245,81 +286,85 @@ struct lf_init_options_t {
   void                             *render_state;
 
 #if LEIF_RUNARA_ENABLED
-  /* leif owns the runara renderer and text state created from these optio<ns.
+  /* Leif owns the runara renderer and text state created from these optio<ns.
    */
   const struct rn_init_options_t *runara_options;
 #endif
 
-  /* optional presentation for a renderer whose host owns buffer swapping. */
+  /* Optional presentation for a renderer whose host owns buffer swapping. */
   void (*present)(void *user_data);
   void *present_user_data;
-  /* optional monotonic clock in seconds. defaults to the platform clock.
+  /* Optional monotonic clock in seconds. defaults to the platform clock.
    * useful when the host already supplies time or for deterministic playback.
    */
   double (*animation_clock)(void *user_data);
   void *animation_clock_user_data;
+
+  /* Borrowed stream used even when logfile is false. the host keeps it open
+   * through lf_state_fini. stdout and stderr are treated as console sinks. */
+  FILE *log_stream;
+  /* Optional writer for leif logs. NULL selects the built-in writer. */
+  lf_log_write_fn_t log_cb;
 };
 
-/* initialize the leif library */
+/* Initialize the leif library */
 struct lf_state_t *lf_state_init(struct lf_init_options_t *opts);
-/* tear down the leif library */
+/* Tear down the leif library */
 void lf_state_fini(struct lf_state_t *state);
 
 #if LEIF_RUNARA_ENABLED
-/* get the leif owned runara state */
+/* Get the leif owned runara state */
 struct rn_state_t *lf_runara_state(struct lf_state_t *state);
 #endif
 
-/* sets the clear color on renderers with a clear_color callback. */
+/* Sets the clear color on renderers with a clear_color callback. */
 void lf_set_clear_color(struct lf_state_t *state, uint32_t color);
 
-/* resizes the canvas in pixels and sets the bounds for the root background. */
+/* Resizes the canvas in pixels and sets the bounds for the root background. */
 void lf_resize_canvas(struct lf_state_t *state, uint32_t width,
                       uint32_t height);
-/* marks the last frame for repaint, for example after a window expose. */
+/* Marks the last frame for repaint, for example after a window expose. */
 void lf_invalidate_frame(struct lf_state_t *state);
-/* reports a cursor position in ui coordinates. a non-finite position means
+/* Reports a cursor position in ui coordinates. a non-finite position means
  * the cursor is unavailable, for example after the cursor leaves the window.
  */
 void lf_cursor_pos_event(struct lf_state_t *state, float x, float y);
-/* reports a mouse button edge. it uses the most recently reported cursor
+/* Reports a mouse button edge. it uses the most recently reported cursor
  * position, and the next pass processes the latest left press and its release.
  */
 void lf_mouse_button_event(struct lf_state_t *state, uint8_t button,
                            bool pressed);
-/* discards pending mouse edges and clears the captured press, for example
+/* Discards pending mouse edges and clears the captured press, for example
  * when the host suspends ui passes while minimized.
  */
 void lf_cancel_mouse_input(struct lf_state_t *state);
-/* consumes a pending update request for a follow-up pass. active animations
- * leave a request at frame end even when no damage was produced this frame.
- * blocking hosts should wait until their next refresh, then submit another
- * pass. polling hosts may keep submitting their regular passes.
+/* Consumes a pending update request for a follow-up pass and returns the
+ * value prior to consumption.
  */
 bool lf_take_update_request(struct lf_state_t *state);
-/* loads a font face at the given pixel size. index zero is the default face.
+/* Loads a font face at the given pixel size. index zero is the default face.
  * runara font handles belong to the state and stay valid until teardown.
  */
 void *lf_font_load(struct lf_state_t *state, const char *path, uint32_t size_px,
                    uint32_t face_index);
-/* selects a font loaded by this state for subsequent text. */
+/* Selects a font loaded by this state for subsequent text. */
 void lf_use_font(struct lf_state_t *state, void *font);
-/* returns the pending style for the next element */
+/* Returns the pending style for the next element */
 struct lf_style_t *lf_next_style(struct lf_state_t *state);
 void lf_set_next_style(struct lf_state_t *state, struct lf_style_t style);
 
-/* adds a button with default hover and hold shading and returns true on click.
- * the automatic identity combines the label with its position in the sequence
+/* Adds a button with default hover and hold shading and returns true on click.
+ * The automatic identity combines the label with its position in the sequence
  * of automatic ids.
  */
 bool lf_button(struct lf_state_t *state, const char *label);
-/* adds a button with an explicit id unique within the pass. zero uses an
- * automatic id. returns true on click.
+/* Adds a button with an explicit id unique within the pass. Zero uses an
+ * automatic id. Returns true on click.
  */
 bool lf_button_id(struct lf_state_t *state, lf_id_t id, const char *label);
-/* adds a button and returns its current interaction. options may be null.
- * the base colors come from the pending style, with white as the default
- * background. the default shade follows hover and hold on the current pass.
+/* Adds a button and returns its current interaction. Options may be null.
+ * The base colors come from the pending style, with white as the default
+ * background. The default shade follows hover and hold on the current pass.
  */
 struct lf_interaction_t lf_button_ex(struct lf_state_t                *state,
                                      const char                       *label,
@@ -453,8 +498,6 @@ bool lf_end(struct lf_state_t *state);
 #include <errno.h>
 #include <float.h>
 #include <math.h>
-#include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -525,8 +568,6 @@ typedef char lf_log_path_char_t;
 #define LF_LOG(log, level, subsystem, ...)                                     \
   _lf_log_write(log, level, subsystem, __func__, __FILE__, __LINE__,           \
                 __VA_ARGS__)
-#define LF_TRACE(log, subsystem, ...)                                          \
-  LF_LOG(log, LF_LL_TRACE, subsystem, __VA_ARGS__)
 #define LF_INFO(log, subsystem, ...)                                           \
   LF_LOG(log, LF_LL_INFO, subsystem, __VA_ARGS__)
 #define LF_WARN(log, subsystem, ...)                                           \
@@ -541,18 +582,12 @@ typedef char lf_log_path_char_t;
 /*             INTERNAL STRUCTS/ENUMS              */
 /* =============================================== */
 
-enum lf_log_level_t {
-  LF_LL_TRACE,
-  LF_LL_INFO,
-  LF_LL_WARN,
-  LF_LL_ERROR,
-  LF_LL_FATAL,
-};
-
 struct lf_log_t {
-  FILE *file;
-  bool  verbose;
-  bool  quiet;
+  FILE             *stream;
+  lf_log_write_fn_t write_cb;
+  bool              owns_stream;
+  bool              verbose;
+  bool              quiet;
 };
 
 #if LEIF_RUNARA_ENABLED
@@ -721,10 +756,9 @@ static void _lf_log_message(FILE *stream, enum lf_log_level_t level,
                             const char *subsystem, const char *function,
                             const char *file, int line, const char *format,
                             va_list args) {
-  static const char *const names[] = {"TRACE", "INFO", "WARNING", "ERROR",
-                                      "FATAL"};
-  static const char *const colors[] = {"\033[1;32m", "\033[1;36m", "\033[1;33m",
-                                       "\033[1;31m", "\033[1;31m"};
+  static const char *const names[] = {"INFO", "WARNING", "ERROR", "FATAL"};
+  static const char *const colors[] = {"\033[1;36m", "\033[1;33m", "\033[1;31m",
+                                      "\033[1;31m"};
 
   struct tm local;
   char      timebuf[9] = "00:00:00";
@@ -768,25 +802,30 @@ __attribute__((format(printf, 7, 8)))
 static void _lf_log_write(const struct lf_log_t *log, enum lf_log_level_t level,
                           const char *subsystem, const char *function,
                           const char *file, int line, const char *format, ...) {
-  if ((!log->verbose && level < LF_LL_WARN) || (log->quiet && !log->file))
+  if (!log->verbose && level < LF_LL_WARN)
+    return;
+
+  FILE *stream = log->stream;
+  bool  console_stream = stream == stdout || stream == stderr;
+  FILE *file_stream = console_stream ? NULL : stream;
+  if (log->quiet && !file_stream)
     return;
 
   int     saved_errno = errno;
   va_list args;
   va_start(args, format);
 
-  if (log->file) {
+  if (file_stream) {
     va_list copy;
     va_copy(copy, args);
-    _lf_log_message(log->file, level, subsystem, function, file, line, format,
-                    copy);
+    log->write_cb(file_stream, level, subsystem, function, file, line, format,
+                  copy);
     va_end(copy);
   }
 
   if (!log->quiet) {
-    FILE *console = level >= LF_LL_ERROR ? stderr : stdout;
-    _lf_log_message(console, level, subsystem, function, file, line, format,
-                    args);
+    FILE *console = level >= LF_LL_ERROR || stream == stderr ? stderr : stdout;
+    log->write_cb(console, level, subsystem, function, file, line, format, args);
   }
 
   va_end(args);
@@ -928,24 +967,26 @@ static bool _lf_log_open_file(struct lf_log_t *log) {
   }
 
 #ifdef _WIN32
-  log->file = _wfopen(path, L"a");
+  log->stream = _wfopen(path, L"a");
 #else
-  log->file = fopen(path, "a");
+  log->stream = fopen(path, "a");
 #endif
-  if (!log->file) {
+  if (!log->stream) {
     LF_ERROR(log, "LOG", "cannot open the log file: %s", strerror(errno));
     return false;
   }
 
+  log->owns_stream = true;
   return true;
 }
 
 static void _lf_log_close(struct lf_log_t *log) {
-  if (!log->file)
+  if (!log->owns_stream)
     return;
 
-  FILE *file = log->file;
-  log->file = NULL;
+  FILE *file = log->stream;
+  log->stream = NULL;
+  log->owns_stream = false;
   if (fclose(file) != 0)
     LF_ERROR(log, "LOG", "cannot close the log file: %s", strerror(errno));
 }
@@ -2387,11 +2428,15 @@ float lf_animate_cubic_ease_out(float progress) {
 }
 
 struct lf_state_t *lf_state_init(struct lf_init_options_t *opts) {
-  struct lf_log_t log = {0};
+  struct lf_log_t log = {.write_cb = _lf_log_message};
   if (opts) {
+    log.stream = opts->log_stream;
     log.verbose = opts->log_verbose;
     log.quiet = opts->log_quiet;
-    if (opts->logfile && !_lf_log_open_file(&log))
+    if (opts->log_cb)
+      log.write_cb = opts->log_cb;
+
+    if (opts->logfile && !log.stream && !_lf_log_open_file(&log))
       return NULL;
   }
 
@@ -2899,7 +2944,6 @@ bool lf_end(struct lf_state_t *state) {
 #undef LEIF_UNDEF_INTERNAL
 #undef LEIF_INTERNAL
 #undef LF_LOG
-#undef LF_TRACE
 #undef LF_INFO
 #undef LF_WARN
 #undef LF_ERROR

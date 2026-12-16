@@ -6,6 +6,7 @@
 #define _SUBSYS_NAME "UI"
 #endif
 
+struct lf_init_options_t;
 struct rn_log_options_t;
 
 typedef enum {
@@ -27,6 +28,7 @@ typedef enum {
 
 bool                    log_init(bool logfile, bool verbose, bool quiet);
 struct rn_log_options_t log_runara_options(void);
+void                    log_configure_leif(struct lf_init_options_t *options);
 void                    log_close(void);
 
 #if defined(__GNUC__) || defined(__clang__)

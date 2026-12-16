@@ -3,6 +3,7 @@
 
 #include "log.h"
 #include "file_util.h"
+#include "leif.h"
 #include "runara/runara.h"
 #include <assert.h>
 #include <errno.h>
@@ -19,13 +20,18 @@ static bool  _log_verbose;
 static bool  _log_quiet;
 
 static bool _log_open_file(void);
-static void _log_message(FILE *stream, log_level_t level, const char *subsystem,
-                         const char *function, const char *file, int line,
-                         const char *format, va_list args);
+static void _log_message(FILE *stream, log_level_t level, const char *component,
+                         const char *subsystem, const char *function,
+                         const char *file, int line, const char *format,
+                         va_list args);
 static void _log_runara(FILE *stream, enum rn_log_level_t level,
                         const char *subsystem, const char *function,
                         const char *file, int line, const char *format,
                         va_list args);
+static void _log_leif(FILE *stream, enum lf_log_level_t level,
+                      const char *subsystem, const char *function,
+                      const char *file, int line, const char *format,
+                      va_list args);
 
 static bool _log_open_file(void) {
   const char *state_home = getenv("XDG_STATE_HOME");
@@ -79,9 +85,10 @@ static bool _log_open_file(void) {
   return true;
 }
 
-static void _log_message(FILE *stream, log_level_t level, const char *subsystem,
-                         const char *function, const char *file, int line,
-                         const char *format, va_list args) {
+static void _log_message(FILE *stream, log_level_t level, const char *component,
+                         const char *subsystem, const char *function,
+                         const char *file, int line, const char *format,
+                         va_list args) {
   static const char *names[FH_LL_COUNT] = {"TRACE", "INFO", "WARNING", "ERROR",
                                            "FATAL"};
   static const char *colors[FH_LL_COUNT] = {
@@ -102,6 +109,9 @@ static void _log_message(FILE *stream, log_level_t level, const char *subsystem,
           colorize ? "\033[1m" : "", names[level], colorize ? "\033[0m" : "",
           colorize ? "\033[1m" : "", colorize ? "\033[1;34m" : "", timebuf,
           colorize ? "\033[0m" : "");
+  if (component)
+    fprintf(stream, "%s: ", component);
+
   fprintf(stream, "%s: ", subsystem);
 
   if (level >= FH_LL_WARN)
@@ -132,8 +142,22 @@ static void _log_runara(FILE *stream, enum rn_log_level_t level,
   if (_log_quiet && (stream == stdout || stream == stderr))
     return;
 
-  _log_message(stream, levels[level], "RUNARA", function, file, line, format,
-               args);
+  _log_message(stream, levels[level], NULL, "RUNARA", function, file, line,
+               format, args);
+}
+
+static void _log_leif(FILE *stream, enum lf_log_level_t level,
+                      const char *subsystem, const char *function,
+                      const char *file, int line, const char *format,
+                      va_list args) {
+  static const log_level_t levels[] = {
+      [LF_LL_INFO] = FH_LL_INFO,
+      [LF_LL_WARN] = FH_LL_WARN,
+      [LF_LL_ERROR] = FH_LL_ERROR,
+      [LF_LL_FATAL] = FH_LL_FATAL,
+  };
+  _log_message(stream, levels[level], "LEIF", subsystem, function, file, line,
+               format, args);
 }
 
 bool log_init(bool logfile, bool verbose, bool quiet) {
@@ -150,6 +174,14 @@ struct rn_log_options_t log_runara_options(void) {
       .log_stream = _log_file,
       .log_cb = _log_runara,
   };
+}
+
+void log_configure_leif(struct lf_init_options_t *options) {
+  options->log_verbose = _log_verbose;
+  options->log_quiet = _log_quiet;
+  options->logfile = _log_file != NULL;
+  options->log_stream = _log_file;
+  options->log_cb = _log_leif;
 }
 
 void log_close(void) {
@@ -172,14 +204,15 @@ void log_write(log_level_t level, const char *subsystem, const char *function,
   if (_log_file) {
     va_list copy;
     va_copy(copy, args);
-    _log_message(_log_file, level, subsystem, function, file, line, format,
+    _log_message(_log_file, level, NULL, subsystem, function, file, line, format,
                  copy);
     va_end(copy);
   }
 
   if (!_log_quiet) {
     FILE *console = level >= FH_LL_ERROR ? stderr : stdout;
-    _log_message(console, level, subsystem, function, file, line, format, args);
+    _log_message(console, level, NULL, subsystem, function, file, line, format,
+                 args);
   }
 
   va_end(args);

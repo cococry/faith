@@ -78,12 +78,12 @@ static bool _app_init_leif(struct application_state_t *app, bool vulkan) {
           vulkan ? NULL : renderer_fragment_shader(RN_RENDER_BACKEND_OPENGL),
   };
   struct lf_init_options_t leif_options = {
-      .log_verbose = runara.log.verbose,
-      .log_quiet = runara.log.quiet,
       .runara_options = &runara,
       .render_impl = {.render_rounded_rect = _app_render_rounded_rect},
       .render_state = app,
   };
+  log_configure_leif(&leif_options);
+
   struct lf_state_t *leif = lf_state_init(&leif_options);
   if (!leif)
     return false;
