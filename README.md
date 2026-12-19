@@ -1,6 +1,6 @@
 # still
 
-<img align="left" style="width:200px" src="https://github.com/cococry/still/blob/main/assets/logo.png" width="200px">
+<img align="left" style="width:150px" src="https://github.com/cococry/still/blob/main/assets/logo.png" width="150px">
 
 **still is an E2EE instant messenger optimized for security,
 native performance & user customization.**
