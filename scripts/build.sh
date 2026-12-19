@@ -31,11 +31,11 @@ build_project() {
 }
 
 
-build_project faith-proto || exit 1
-build_project faith-server || exit 1
-cd faith-server
+build_project still-proto || exit 1
+build_project still-server || exit 1
+cd still-server
 ./nob chain
 cd ..
-build_project faith-mls || exit 1
-build_project faith-client || exit 1
-build_project faith-ui
+build_project still-mls || exit 1
+build_project still-client || exit 1
+build_project still-ui

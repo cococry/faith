@@ -29,13 +29,13 @@ fi
 chmod 444 .local/system/key.pem .local/system/cert.pem
 
 cat > .local/system.env <<ENV
-FAITH_DB_ADMIN_PASSWORD_FILE=$root/.local/system/db-admin-password
-FAITH_DB_APP_PASSWORD_FILE=$root/.local/system/db-app-password
-FAITH_TLS_CERT_FILE=$root/.local/system/cert.pem
-FAITH_TLS_KEY_FILE=$root/.local/system/key.pem
-FAITH_BIND_ADDRESS=127.0.0.1
-FAITH_PORT_RANGE=4433-4448
-FAITH_API_IMAGE=faith-api:local
+STILL_DB_ADMIN_PASSWORD_FILE=$root/.local/system/db-admin-password
+STILL_DB_APP_PASSWORD_FILE=$root/.local/system/db-app-password
+STILL_TLS_CERT_FILE=$root/.local/system/cert.pem
+STILL_TLS_KEY_FILE=$root/.local/system/key.pem
+STILL_BIND_ADDRESS=127.0.0.1
+STILL_PORT_RANGE=4433-4448
+STILL_API_IMAGE=still-api:local
 ENV
 
 docker compose --env-file .local/system.env stop api

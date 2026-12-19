@@ -1,6 +1,6 @@
 target/
 
-faith-server/test
+still-server/test
 
 test/
 tests/
@@ -23,14 +23,12 @@ temp/
 *.swp
 *.swo
 *~
-/faith-server/chain.pem
-/faith-server/pkey.pem
+/still-server/chain.pem
+/still-server/pkey.pem
 
 /.local/
 /.env
 /.env.production
 
-/faith-client/rust/*/Cargo.lock
 
-/faith-ui/vendor/
-/faith-ui/rust-reference
+/still-ui/vendor/

@@ -4,10 +4,10 @@ services:
     restart: always
   api:
     ports: !reset []
-    image: ${FAITH_API_IMAGE:?Set an explicit release image}
+    image: ${STILL_API_IMAGE:?Set an explicit release image}
     restart: always
   migrate:
-    image: ${FAITH_API_IMAGE:?Set the same release image}
+    image: ${STILL_API_IMAGE:?Set the same release image}
     # API ingress is provided by the stable TCP gateway, not dynamic host ports.
   gateway:
     image: ${HAPROXY_IMAGE:-haproxy:3.0-alpine}
@@ -21,7 +21,7 @@ services:
     cpus: 1
     restart: always
     volumes: ["./deploy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
-    ports: ["${FAITH_BIND_ADDRESS:-0.0.0.0}:${FAITH_PUBLIC_PORT:-4433}:4433"]
+    ports: ["${STILL_BIND_ADDRESS:-0.0.0.0}:${STILL_PUBLIC_PORT:-4433}:4433"]
     networks: [edge]
     depends_on:
       api: {condition: service_healthy}
