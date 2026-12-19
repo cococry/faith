@@ -32,10 +32,10 @@ static const char *source_names[] = {
 #define STILL_PROTO_LIBRARY "../still-proto/build/libstill_proto.a"
 
 #define RUNARA_REPO    "https://github.com/cococry/runara.git"
-#define RUNARA_VERSION "5.2.0"
+#define RUNARA_VERSION "5.4.0"
 
 #define VENDOR_FOLDER  "vendor"
-#define RUNARA_FOLDER  VENDOR_FOLDER "/runara"
+#define RUNARA_FOLDER  VENDOR_FOLDER "/runara-" RUNARA_VERSION
 #define RUNARA_INCLUDE RUNARA_FOLDER "/include"
 
 /* runara text and still-client each have their own stb_ds implementation */
@@ -243,7 +243,8 @@ static bool ensure_runara_async(Procs *procs, const char *runara_build,
     nob_log(INFO, "Configuring Runara");
 
     nob_cmd_append(&cmd, "meson", "setup", runara_build, RUNARA_FOLDER,
-                   "-Dmodules=text", "-Dbackends=all", runara_c_args);
+                   "-Dmodules=text", "-Dbackends=all", "-Ddefault_library=shared",
+                   runara_c_args);
 
     if (release)
       nob_cmd_append(&cmd, "-Dbuildtype=release");
@@ -284,7 +285,8 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
   nob_cmd_append(&cmd, "-Isrc/", "-I" BUILD_FOLDER "generated",
                  "-I" STILL_PROTO_INCLUDE, "-I" STILL_CLIENT_INCLUDE,
                  "-I" RUNARA_INCLUDE, "-I" VENDOR_FOLDER, "-I../third_party/",
-                 source_dir, "-c", source, "-o", object);
+                 source_dir, "-DSTILL_UI_RUNARA_DIR=\"" RUNARA_FOLDER "\"",
+                 "-c", source, "-o", object);
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -295,7 +297,7 @@ static bool _nob_compile_source_async(Procs *procs, const char *source,
 
 static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
                                     size_t      object_count,
-                                    const char *runara_library, bool release) {
+                                    const char *runara_build, bool release) {
   Cmd cmd = {0};
 
   nob_cc(&cmd);
@@ -311,22 +313,13 @@ static bool _nob_link_objects_async(Procs *procs, char objects[][PATH_MAX],
 
   nob_cmd_append(&cmd, "-Wl,--start-group", STILL_CLIENT_LIBRARY,
                  STILL_MLS_LIBRARY, "-Wl,--end-group", STILL_PROTO_LIBRARY,
-                 runara_library,
+                 nob_temp_sprintf("-L%s", runara_build), "-lrunara",
+                 "-lssl", "-lcrypto", "-lsqlite3", "-lglfw", "-lm", "-lpthread");
 
-                 /* Still dependencies */
-                 "-lssl", "-lcrypto", "-lsqlite3",
-
-                 /* GLFW */
-                 "-lglfw",
-
-  /* Runara dependencies */
-#ifdef _WIN32
-                 "-lopengl32", "-lvulkan-1",
-#else
-                 "-lGL", "-ldl", "-lvulkan",
+#ifndef _WIN32
+  nob_cmd_append(&cmd, nob_temp_sprintf("-Wl,-rpath,$ORIGIN/%s",
+                                        runara_build + strlen(BUILD_FOLDER)));
 #endif
-                 "-lshaderc_shared", "-lharfbuzz", "-lfreetype", "-licui18n",
-                 "-licuuc", "-lstdc++", "-lm", "-lpthread");
 
   bool result = nob_cmd_run(&cmd, .async = procs, .max_procs = 0);
 
@@ -341,8 +334,8 @@ static bool build(bool release) {
 
   char        objects[ARRAY_LEN(source_names)][PATH_MAX];
   const char *runara_build =
-      release ? BUILD_FOLDER "runara-text-release" : BUILD_FOLDER "runara-text";
-  const char *runara_library = nob_temp_sprintf("%s/librunara.a", runara_build);
+      release ? BUILD_FOLDER "runara-" RUNARA_VERSION "-text-release"
+              : BUILD_FOLDER "runara-" RUNARA_VERSION "-text";
 
   if (!required_files_exist())
     goto cleanup;
@@ -381,8 +374,14 @@ static bool build(bool release) {
   if (!nob_procs_flush(&procs))
     goto cleanup;
 
+#ifdef _WIN32
+  if (!nob_copy_file(nob_temp_sprintf("%s/librunara.dll", runara_build),
+                     BUILD_FOLDER "librunara.dll"))
+    goto cleanup;
+#endif
+
   if (!_nob_link_objects_async(&procs, objects, ARRAY_LEN(source_names),
-                               runara_library, release))
+                               runara_build, release))
     goto cleanup;
 
   if (!nob_procs_flush(&procs))

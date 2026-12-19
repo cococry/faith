@@ -19,8 +19,12 @@
 #ifndef STILL_UI_SOURCE_DIR
 #define STILL_UI_SOURCE_DIR "."
 #endif
+#ifndef STILL_UI_RUNARA_DIR
+#define STILL_UI_RUNARA_DIR "vendor/runara"
+#endif
 #define STILL_UI_FONT_PATH                                                     \
-  STILL_UI_SOURCE_DIR "/vendor/runara/examples/IosevkaNerdFont-Regular.ttf"
+  STILL_UI_SOURCE_DIR "/" STILL_UI_RUNARA_DIR                                   \
+      "/examples/IosevkaNerdFont-Regular.ttf"
 
 struct application_state_t {
   char *profiles_root_dir;
