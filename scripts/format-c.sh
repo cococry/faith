@@ -23,7 +23,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FORMATTER="${CLANG_FORMAT:-clang-format}"
-STYLE="$ROOT/faith-server/.clang-format"
+STYLE="$ROOT/still-server/.clang-format"
 
 if ! command -v "$FORMATTER" >/dev/null 2>&1; then
   echo "Required formatter not found: $FORMATTER" >&2
@@ -41,12 +41,10 @@ if (( $# > 1 )); then
   exit 1
 fi
 
-# Use the established server style for the native projects, including headers,
-# build definitions and the TUI, without touching dependencies or build output.
 while IFS= read -r -d '' file; do
   "$FORMATTER" --style="file:$STYLE" "${FLAGS[@]}" "$file"
 done < <(
-  find "$ROOT/faith-proto" "$ROOT/faith-client" "$ROOT/faith-mls" "$ROOT/faith-server" \
+  find "$ROOT/still-proto" "$ROOT/still-client" "$ROOT/still-mls" "$ROOT/still-server" "$ROOT/still-ui" \
     -type d \( -name build -o -name target -o -name third_party -o -name .git \) -prune -o \
     -type f \( -name '*.c' -o -name '*.h' \) -print0
 )

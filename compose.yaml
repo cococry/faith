@@ -1,10 +1,10 @@
-name: faith
+name: still
 x-api: &api
-  image: ${FAITH_API_IMAGE:-faith-api:local}
+  image: ${STILL_API_IMAGE:-still-api:local}
   build:
     context: .
     args:
-      BASE_IMAGE: ${FAITH_BASE_IMAGE:-debian:bookworm-slim}
+      BASE_IMAGE: ${STILL_BASE_IMAGE:-debian:bookworm-slim}
   user: "10001:10001"
   read_only: true
   tmpfs: ["/tmp:rw,noexec,nosuid,size=32m,mode=1777"]
@@ -20,8 +20,8 @@ services:
   db:
     image: ${POSTGRES_IMAGE:-postgres:17-bookworm}
     environment:
-      POSTGRES_DB: faith
-      POSTGRES_USER: faith_admin
+      POSTGRES_DB: still
+      POSTGRES_USER: still_admin
       POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
     secrets: [db_admin_password]
     volumes: ["database:/var/lib/postgresql/data"]
@@ -33,7 +33,7 @@ services:
     stop_grace_period: 60s
     command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_parameter_max_length_on_error=0"]
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U faith_admin -d faith"]
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U still_admin -d still"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -44,7 +44,7 @@ services:
     <<: *api
     entrypoint: ["/bin/sh", "/app/migrate.sh"]
     healthcheck: {disable: true}
-    environment: {PGHOST: db, PGUSER: faith_admin, PGDATABASE: faith}
+    environment: {PGHOST: db, PGUSER: still_admin, PGDATABASE: still}
     secrets: [db_admin_password, db_app_password]
     networks: [backend]
     depends_on:
@@ -53,14 +53,14 @@ services:
   api:
     <<: *api
     environment:
-      FAITH_DATABASE_URL: "host=db dbname=faith user=faith_app sslmode=disable"
-      FAITH_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
-      FAITH_TLS_CERT_FILE: /run/secrets/tls_certificate
-      FAITH_TLS_KEY_FILE: /run/secrets/tls_key
-      FAITH_LOG_LEVEL: ${FAITH_LOG_LEVEL:-warning}
+      STILL_DATABASE_URL: "host=db dbname=still user=still_app sslmode=disable"
+      STILL_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+      STILL_TLS_CERT_FILE: /run/secrets/tls_certificate
+      STILL_TLS_KEY_FILE: /run/secrets/tls_key
+      STILL_LOG_LEVEL: ${STILL_LOG_LEVEL:-warning}
     secrets: [db_app_password, tls_certificate, tls_key]
     networks: [backend, edge]
-    ports: ["${FAITH_BIND_ADDRESS:-127.0.0.1}:${FAITH_PORT_RANGE:-4433-4448}:4433"]
+    ports: ["${STILL_BIND_ADDRESS:-127.0.0.1}:${STILL_PORT_RANGE:-4433-4448}:4433"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     restart: unless-stopped
@@ -68,13 +68,13 @@ services:
     ulimits: {nofile: {soft: 16384, hard: 16384}}
 secrets:
   db_admin_password:
-    file: ${FAITH_DB_ADMIN_PASSWORD_FILE:?Set FAITH_DB_ADMIN_PASSWORD_FILE}
+    file: ${STILL_DB_ADMIN_PASSWORD_FILE:?Set STILL_DB_ADMIN_PASSWORD_FILE}
   db_app_password:
-    file: ${FAITH_DB_APP_PASSWORD_FILE:?Set FAITH_DB_APP_PASSWORD_FILE}
+    file: ${STILL_DB_APP_PASSWORD_FILE:?Set STILL_DB_APP_PASSWORD_FILE}
   tls_certificate:
-    file: ${FAITH_TLS_CERT_FILE:?Set FAITH_TLS_CERT_FILE}
+    file: ${STILL_TLS_CERT_FILE:?Set STILL_TLS_CERT_FILE}
   tls_key:
-    file: ${FAITH_TLS_KEY_FILE:?Set FAITH_TLS_KEY_FILE}
+    file: ${STILL_TLS_KEY_FILE:?Set STILL_TLS_KEY_FILE}
 volumes:
   database:
 networks:

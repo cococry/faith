@@ -1,4 +1,4 @@
-name: Faith AppImage
+name: Still AppImage
 
 on:
   workflow_call:
@@ -22,15 +22,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build, bundle and smoke-test
-        working-directory: faith-ui
+        working-directory: still-ui
         run: ./scripts/appimage.sh
 
       - name: Upload AppImage and SHA-256 checksum
         uses: actions/upload-artifact@v4
         with:
-          name: Faith-x86_64-AppImage
+          name: Still-x86_64-AppImage
           path: |
-            faith-ui/dist/*.AppImage
-            faith-ui/dist/*.sha256
+            still-ui/dist/*.AppImage
+            still-ui/dist/*.sha256
           if-no-files-found: error
           compression-level: 0

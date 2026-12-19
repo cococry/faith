@@ -12,6 +12,6 @@
 **/compile_commands.json
 **/ident
 **/*.pem
-faith-db/secrets
+still-db/secrets
 
 **/dist
